@@ -428,6 +428,18 @@ class SecuritySettings(BaseModel):
     )
     pii_action: Literal["redact", "hash", "flag"] = "redact"
 
+    @field_validator("pii_entities")
+    @classmethod
+    def _pii_entities_have_a_detector(cls, value: list[str]) -> list[str]:
+        """An unknown name used to switch its detector off and say nothing: with
+        ``CREDITCARD``, redaction was on and every card number stayed."""
+        from ragorc.security.pii import _DETECTORS
+
+        unknown = sorted({entity for entity in value if entity.upper() not in _DETECTORS})
+        if unknown:
+            raise ValueError(f"unknown pii_entities {unknown}; known are {sorted(_DETECTORS)}")
+        return value
+
     enable_rate_limit: bool = True
     rate_limit_per_minute: int = 60
     rate_limit_burst: int = 20
@@ -582,9 +594,7 @@ class IndexingSettings(BaseModel):
         all, so switching a representation on produced an index whose retriever
         did not know the representation existed.
         """
-        return (
-            self.parent_document_enabled or self.summary_index_enabled or self.dense_x_enabled
-        )
+        return self.parent_document_enabled or self.summary_index_enabled or self.dense_x_enabled
 
     # --- RAPTOR ----------------------------------------------------------
     raptor_enabled: bool = False

@@ -12,9 +12,10 @@ from typing import Any
 
 import pytest
 import sqlglot
+from pydantic import ValidationError
 
 from ragorc.core.errors import GuardrailViolation
-from ragorc.core.settings import SecuritySettings
+from ragorc.core.settings import SecuritySettings, Settings
 from ragorc.security.cypher_guard import CypherGuard
 from ragorc.security.injection import InjectionScanner, wrap_untrusted
 from ragorc.security.pii import PIIRedactor
@@ -391,6 +392,21 @@ def test_pii_hash_mode_is_stable() -> None:
     second = redactor.redact("email ada@example.com again").text
     token = first.split("[EMAIL:")[1].split("]")[0]
     assert f"[EMAIL:{token}]" in second, "the same value must hash to the same token"
+
+
+def test_an_unknown_pii_entity_is_refused_when_the_settings_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It used to be skipped: with `CREDITCARD`, redaction was on and no card was found."""
+    with pytest.raises(ValidationError, match=r"unknown pii_entities \['CREDITCARD'\]"):
+        SecuritySettings(pii_entities=["EMAIL", "CREDITCARD"])
+
+    monkeypatch.setenv("RAGORC_SECURITY__PII_ENTITIES", '["CREDITCARD"]')
+    with pytest.raises(ValidationError, match="CREDIT_CARD"):  # the name to use instead
+        Settings()
+
+    lower_case = SecuritySettings(enable_pii_redaction=True, pii_entities=["email"])
+    assert PIIRedactor(lower_case).redact("ada@example.com").text == "[EMAIL_REDACTED]"
 
 
 def test_pii_disabled_by_default() -> None:
@@ -891,6 +907,7 @@ def test_a_clean_document_is_left_alone() -> None:
     assert doc.content == body
     assert "injection_risk" not in doc.metadata
 
+
 # ---------------------------------------------------------------------------
 # Credentials must not escape by being printed
 # ---------------------------------------------------------------------------
@@ -954,4 +971,3 @@ def test_a_url_with_no_credential_is_left_alone() -> None:
 
     plain = "https://openrouter.ai/api/v1/chat/completions?stream=true"
     assert _redact_secrets(None, None, {"url": plain})["url"] == plain
-
