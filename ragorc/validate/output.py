@@ -41,7 +41,7 @@ import structlog
 
 from ragorc.core.models import Answer, Citation, ScoredChunk
 from ragorc.core.settings import Settings, get_settings
-from ragorc.security.pii import PIIRedactor
+from ragorc.security.pii import PIIRedactor, disjoint
 
 log = structlog.get_logger(__name__)
 
@@ -88,6 +88,21 @@ The only tag the packer produces is ``<untrusted_document>``
 appearance in an answer means the fence leaked.
 """
 
+_TAGS = ("<untrusted_document", "</untrusted_document")
+
+
+def _strip_scaffold(text: str) -> str:
+    """``text`` without scaffolding, nor a tag that removing another one completes.
+
+    One pass over `</untrusted_doc</untrusted_document>ument>` leaves a whole tag. They go
+    one at a time from the front, because that is the order a stream meets them in.
+    """
+    at = 0
+    while tag := _SCAFFOLD.search(text, at):
+        text = text[: tag.start()] + text[tag.end() :]
+        at = max(0, tag.start() - len(_TAGS[1]))
+    return text
+
 
 #: Typographic characters that carry no meaning difference from their ASCII form.
 #: Annotated because ``str.maketrans`` accepts ``dict[str, str | int | None]`` and a
@@ -120,6 +135,8 @@ class OutputReport:
     """Prompt scaffolding appeared in the answer and was stripped from it."""
     pii_entities: list[str] = field(default_factory=list)
     """Entity kinds redacted out of the answer, in the order first seen."""
+    pii_flagged: list[str] = field(default_factory=list)
+    """Entity kinds found and left in the answer: ``security.pii_action`` is ``flag``."""
     citation_coverage: float = 1.0
     """Fraction of the answer's sentences that carry at least one citation."""
 
@@ -250,15 +267,19 @@ class AnswerValidator:
         spend a retry on a text problem that has already been fixed by the time
         anything reads the flag.
         """
-        text = answer.text
-        if _SCAFFOLD.search(text):
+        text = _strip_scaffold(answer.text)
+        if text != answer.text:
             report.scaffold_leak = True
-            text = _SCAFFOLD.sub("", text)
             report.warnings.append("prompt scaffolding was stripped from the answer")
 
         if self.settings.security.enable_pii_redaction:
             result = self.redactor.redact(text)
-            if result.found:
+            if result.flagged:
+                report.pii_flagged = list(result.entities)
+                report.warnings.append(
+                    f"PII found in answer and left in it: {', '.join(report.pii_flagged)}"
+                )
+            elif result.found:
                 report.pii_entities = list(result.entities)
                 text = result.text
                 report.warnings.append(
@@ -327,13 +348,19 @@ class AnswerValidator:
 #: address or a `</untrusted_document>` tag routinely straddles a boundary and a
 #: filter that scanned each delta alone would miss most of them.
 #:
-#: 96 characters comfortably exceeds every pattern in `security.pii` and a normal
-#: scaffold tag. The bound is real and worth stating: a *longer* construction —
+#: 96 characters comfortably exceeds a normal scaffold tag and every pattern in
+#: `security.pii` but three: an email, a JWT and a private key have no length limit,
+#: so :func:`_unfinished` and :meth:`PIIRedactor.open_key` find those instead.
+#: The bound is real and worth stating: a *longer* construction —
 #: `<untrusted_document ` followed by 200 characters of attributes — can still
 #: straddle the window and reach the reader. The complete answer is re-checked by
 #: `validate()` on the non-streaming path, which is the one to use when this
 #: matters.
 _STREAM_TAIL = 96
+
+#: How much of what was sent stays in view, because a pattern looks at what comes before
+#: a value. More than any in `security.pii` looks back from where its value begins.
+_CONTEXT = 16
 
 #: Characters no pattern can contain, and which therefore end any partial match.
 #: Whitespace is the useful one: a trailing run of non-space characters is the
@@ -344,12 +371,16 @@ _BOUNDARY = frozenset(" \t\n\r")
 
 #: Characters that mean a *whitespace-spanning* pattern may be in progress, where
 #: holding to the last space is not enough. Phone numbers, credit cards, IBANs and
-#: PEM headers all interleave separators — and all of them contain a digit or a
-#: dash. `@` and `<` are here so an email or a fence in flight is never emitted in
-#: halves. Deliberately not upper-case letters: they appear at the start of every
-#: sentence, and including them held the whole window on ordinary prose, which is
-#: how the first version of this function saved nothing at all.
-_SPANNING = frozenset("0123456789@<-")
+#: PEM headers all interleave separators — and all of them contain a digit (of any
+#: script, as in their patterns) or a dash. `@` and `<` are here so an email or a
+#: fence in flight is never emitted in halves. Deliberately not upper-case letters:
+#: they appear at the start of every sentence, and including them held the whole
+#: window on ordinary prose, which is how the first version of this function saved
+#: nothing at all.
+_SPANNING = re.compile(r"[\d@<-]")
+
+#: An email or a JWT that is still arriving, from the `@` or the `eyJ` on.
+_OPEN = re.compile(r"(?:@|eyJ)[\w.-]*+\Z")
 
 
 def _hold_back(text: str) -> int:
@@ -374,7 +405,7 @@ def _hold_back(text: str) -> int:
         # down, which is the only reason the constant is worth a branch.
         return 0
     window = text[-_STREAM_TAIL:]
-    if any(char in _SPANNING for char in window):
+    if _SPANNING.search(window):
         # Conservative and rare: something in the window could be a pattern that
         # keeps going across a space, so the whole window waits.
         return len(window)
@@ -384,6 +415,35 @@ def _hold_back(text: str) -> int:
     return len(window)
 
 
+def _unfinished(text: str) -> int:
+    """Where the email or JWT that ``text`` breaks off in begins, or its length.
+
+    Either can outgrow the window before it has matched anything. Nothing else but a
+    private key is held this far back: a long URL or a line of minified JSON must keep
+    streaming.
+    """
+    found = _OPEN.search(text)
+    if not found:
+        return len(text)
+    start = found.start()
+    # An address also has up to 64 characters before its `@`.
+    return max(0, start - 64) if text[start] == "@" else start
+
+
+def _tag_in_flight(text: str) -> int:
+    """Where the tag that ``text`` breaks off in begins, or its length.
+
+    The outermost one, when tags are nested. What comes before it may well go on after
+    it: `jane@ac</untrusted_document>me.com` is an address once the tag is gone.
+    """
+    end = len(text)
+    while (at := text.rfind("<", 0, end)) >= 0 and end - at <= _STREAM_TAIL:
+        piece = text[at:end].casefold()
+        if not any(t.startswith(piece) or piece.startswith(t) for t in _TAGS) or ">" in piece:
+            break
+        end = at
+    return end
+
 
 class StreamLeakFilter:
     """Redacts a token stream as it passes, holding back a small tail.
@@ -392,44 +452,75 @@ class StreamLeakFilter:
     what comes back; call :meth:`flush` once the stream ends to release the tail.
     """
 
-    __slots__ = ("_buffer", "_redactor", "entities", "scaffold_leak")
+    __slots__ = (
+        "_buffer",
+        "_context",
+        "_redactor",
+        "_resume",
+        "entities",
+        "flagged",
+        "scaffold_leak",
+    )
 
     def __init__(self, redactor: PIIRedactor | None) -> None:
         self._redactor = redactor
         self._buffer = ""
+        self._context = ""
+        self._resume: dict[re.Pattern[str], int] = {}
         self.scaffold_leak = False
         self.entities: list[str] = []
+        self.flagged: list[str] = []
 
     def feed(self, delta: str) -> str:
         """Absorb one delta and return the part that is safe to emit."""
-        self._buffer += delta
-        cleaned = self._clean(self._buffer)
-        # Measured after cleaning: a redaction changes the length, so an offset
-        # computed before it would cut mid-token.
-        hold = _hold_back(cleaned)
-        if hold >= len(cleaned):
-            self._buffer = cleaned
-            return ""
-        emit, self._buffer = cleaned[: len(cleaned) - hold], cleaned[len(cleaned) - hold :]
-        return emit
+        received = self._buffer + delta
+        self._buffer = _strip_scaffold(received)
+        if self._buffer != received:
+            self.scaffold_leak = True
+        text = self._buffer[: _tag_in_flight(self._buffer)]
+        cut = len(text) - _hold_back(text)
+        if self._redactor is not None:
+            cut = min(cut, _unfinished(text), self._redactor.open_key(text))
+        return self._release(cut)
 
     def flush(self) -> str:
         """Release what is held back. Called once, when the stream is done."""
-        out, self._buffer = self._clean(self._buffer), ""
-        return out
+        return self._release(len(self._buffer))
 
-    def _clean(self, text: str) -> str:
-        if _SCAFFOLD.search(text):
-            self.scaffold_leak = True
-            text = _SCAFFOLD.sub("", text)
-        if self._redactor is not None:
-            result = self._redactor.redact(text)
-            if result.found:
-                for entity in result.entities:
-                    if entity not in self.entities:
-                        self.entities.append(entity)
-                text = result.text
-        return text
+    def _release(self, cut: int) -> str:
+        """Emit the buffer up to ``cut``, or up to the match that ``cut`` would split.
+
+        What is held stays as it arrived. Redacting it in place rewrote a match
+        that was still arriving, and nothing recognised the rest of it:
+        `jane@acme.co.uk` reached the reader as `[EMAIL_REDACTED]o.uk`.
+
+        Each pattern goes on where it had got to, with the end of what was sent in view.
+        One that began afresh found values the complete answer does not have: the last
+        digits of `4111 1111 1111 1112` pass for a card once the first ones are gone.
+        """
+        if not cut:
+            return ""
+        if self._redactor is None:
+            released, self._buffer = self._buffer[:cut], self._buffer[cut:]
+            return released
+        sent = len(self._context)
+        text = self._context + self._buffer
+        cut += sent
+        matches = list(self._redactor.scan(text, sent, self._resume))
+        findings = [finding for _, finding in matches if finding]
+        for f in sorted(findings, key=lambda f: f.start, reverse=True):
+            if f.start < cut < f.end:
+                cut = f.start
+        result = self._redactor.rewrite(
+            text[:cut], disjoint(text, [f for f in findings if f.end <= cut])
+        )
+        ends = self._resume | {m.re: m.end() for m, _ in matches if m.start() < cut}
+        gone = max(0, cut - _CONTEXT)
+        self._resume = {pattern: end - gone for pattern, end in ends.items() if end > cut}
+        self._context, self._buffer = text[gone:cut], text[cut:]
+        seen = self.flagged if result.flagged else self.entities
+        seen.extend(entity for entity in result.entities if entity not in seen)
+        return result.text[sent:]
 
     @property
     def redacted(self) -> bool:

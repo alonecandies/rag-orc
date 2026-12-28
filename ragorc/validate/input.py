@@ -81,7 +81,8 @@ class QueryValidator:
             if result.found:
                 pii_entities = result.entities
                 text_out = result.text
-                warnings.append(f"PII redacted from query: {', '.join(pii_entities)}")
+                done = "found in query and left in it" if result.flagged else "redacted from query"
+                warnings.append(f"PII {done}: {', '.join(pii_entities)}")
 
         query = Query(
             text=text_out,

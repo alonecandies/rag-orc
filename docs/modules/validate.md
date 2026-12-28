@@ -16,7 +16,7 @@ AnswerValidator(settings=None)
     validate(answer: Answer, chunks: list[ScoredChunk]) -> OutputReport
     strip_invalid_citations(answer, chunks) -> Answer
 OutputReport(valid, warnings, invalid_citations, unverified_quotes,
-             scaffold_leak, citation_coverage)
+             scaffold_leak, pii_entities, pii_flagged, citation_coverage)
 build_citations(answer_text, chunks) -> list[Citation]
 
 DocumentValidator(settings=None, *, max_bytes=20_000_000)

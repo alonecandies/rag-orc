@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 
 import structlog
@@ -42,8 +43,23 @@ log = structlog.get_logger(__name__)
 
 __all__ = ["PIIFinding", "PIIRedactor"]
 
+# The pieces of PRIVATE_KEY. A quoted key is seldom the file it came from: it gets
+# indented, escaped or put on one line, so `_GAP` is what may stand between its lines.
+_GAP = r"""(?:\\[nrt]|[\s"'`>|\\,.*#])"""
+_BREAK = rf"(?>{_GAP}*?(?:\\[nr]|[\r\n]){_GAP}*+)"
+_BASE64 = r"[A-Za-z0-9+/=]"
+_LONG_LINE = rf"(?:{_GAP}*+{_BASE64}{{40,}}+)"
+_SHORT_LINE = rf"(?:{_GAP}*+{_BASE64}++)"
+_KIND = r"(?:[A-Z0-9]{1,10} ){0,2}PRIVATE KEY(?: BLOCK)?-----"
+_KEY_HEADERS = (
+    rf"(?:{_GAP}*+(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|MessageID):"
+    rf"(?:(?!\s?{_BASE64}{{40}})[^\r\n\\])*+)*+"
+)
+
 _DETECTORS: dict[str, re.Pattern[str]] = {
-    "EMAIL": re.compile(r"\b[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+\b"),
+    # At most 64 characters before the `@`, as RFC 5321 has it: where a URL or a text
+    # without spaces runs into an address, nothing else shows where that begins.
+    "EMAIL": re.compile(r"\b[\w.!#$%&'*+/=?^`{|}~-]{1,64}+@[\w-]+(?:\.[\w-]+)+\b"),
     # Deliberately conservative: requires a separator or country code so it does
     # not match every 10-digit identifier in a corpus.
     "PHONE": re.compile(
@@ -54,10 +70,77 @@ _DETECTORS: dict[str, re.Pattern[str]] = {
     "IBAN": re.compile(r"\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,3})?\b"),
     "IP": re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b"),
     "AWS_KEY": re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[0-9A-Z]{16}\b"),
-    "PRIVATE_KEY": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |PGP )?PRIVATE KEY-----"),
+    # The first line always, and the key with it when there is one: text about keys also
+    # names that line. A key is base64 line by line up to the last line, or long lines of
+    # it however they are joined, whose last line a cut-off answer may lack.
+    "PRIVATE_KEY": re.compile(
+        rf"-----BEGIN {_KIND}(?:{_KEY_HEADERS}(?:"
+        rf"(?:{_BREAK}{_BASE64}++)*+{_BREAK}-----END {_KIND}"
+        rf"|{_LONG_LINE}++(?:{_SHORT_LINE}{{0,2}}+{_GAP}*+-----END {_KIND}"
+        rf"|{_SHORT_LINE}?+{_GAP}*+\Z|{_BREAK}{_BASE64}++(?={_BREAK}|\Z))?+"
+        r"))?+"
+    ),
     "JWT": re.compile(r"\beyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,}\b"),
     "PASSPORT": re.compile(r"\b[A-Z]{1,2}\d{6,9}\b"),
 }
+
+#: The country codes in use, without those of the two plans whose numbers all have 11 digits.
+_COUNTRY = (
+    r"(?:2(?:0|1[12368]|[234]\d|5[0-8]|6\d|7|9[01789])|3(?:[0-469]|5\d|7[0-8]|8[0-35-79])"
+    r"|4(?:[013-9]|2[013])|5(?:[1-8]|[09]\d)|6(?:[0-6]|7[02-9]|8[0-35-9]|9[0-2])"
+    r"|8(?:[1246]|0[08]|5[02356]|7[08]|8[0-368])|9(?:[0-58]|6[0-8]|7[0-79]|9[2-68]))"
+)
+
+#: What the patterns above miss. For a card or a phone number these are the forms that show
+#: by themselves where the value begins and ends: those above also take in the digits next
+#: to it, and the longer number then fails its check: a card with `123` behind it, or one
+#: phone number under another.
+_SECOND: dict[str, re.Pattern[str]] = {
+    # No word begins in the 64 characters before the `@`: they are the middle of one.
+    "EMAIL": re.compile(r"@(?<=(?P<value>\w{64})@)[\w-]+(?:\.[\w-]+)+\b"),
+    # A look-ahead, so that a number which fails its checksum does not use up a card that
+    # begins inside it. More than one group of four on either side is a row of numbers,
+    # and in a long enough row some four groups always pass.
+    "CREDIT_CARD": re.compile(
+        r"""(?=[2-6])(?<!\d)(?<!\d{4}[ -]\d{4}[ -])(?=(?P<value>
+              (?:4\d{3}|5[1-5]\d\d|2[2-7]\d\d|6\d{3}|35\d\d)([ -]?)\d{4}\2\d{4}\2\d{4}
+                (?!(?:[ -]\d{4}){2})
+            | 3[47]\d\d([ -]?)\d{6}\3\d{5}
+            | 3(?:0[0-5]|[689]\d)\d([ -]?)\d{6}\4\d{4}
+            )(?!\d))""",
+        re.VERBOSE,
+    ),
+    "PHONE": re.compile(
+        rf"""(?=[+(\d])(?:
+              # +14155552671, +44 20 7946 0958. Not +1000000000 or +268435456, nor the
+              # plus of a sum or of a version: x+14155552671, 1.0+20130313144700. Digits
+              # in one run may as well be a count, unless they begin as a number does:
+              # +4294967296 would be in a country 429, and +1234567890 is one digit short.
+              (?<![A-Za-z\d])\+(?!\d*0{{6}}|\d{{9}}(?!\d))
+                (?!(?!(?:1[2-9]\d\d[2-9]\d{{6}}|7\d{{10}}|{_COUNTRY}\d+)(?!\d))\d{{10}})
+                [1-9]\d{{0,2}}[ .-]?(?:\(\d{{2,4}}\)|\d{{2,4}})[ .-]?\d{{3,4}}[ .-]?\d{{3,4}}
+              # +33 1 42 68 53 00, +84 91 234 56 78
+            | (?<![A-Za-z\d])\+(?=(?:[ .-]?\d){{9}})(?:7|{_COUNTRY})[ .-]
+                \d{{1,4}}(?:[ .-]\d{{3}})?(?:[ .-]\d\d){{2,4}}
+              # (415) 555-2671
+            | \(\d{{2,4}}\)[ .-]?\d{{3,4}}[ .-]?\d{{3,4}}
+              # 415-555-2671, 1.415.555.2671, 03-1234-5678
+            | (?<!\d)(?<!\d[.-])
+              (?:(?:1[.-])?\d{{3}}([.-])\d{{3}}\1\d{{4}}|0[1-9]\d{{0,2}}([.-])\d{{3,4}}\2\d{{3,4}})
+              (?![.-]\d)
+              # 0912 345 678. Not a row of times: 0930 1015 1130.
+            | (?<!\d)(?<!\d[ ])(?!\d{{4}}[ ]\d{{4}}[ ]\d{{4}})
+              0[1-9]\d{{1,2}}[ ]\d{{3,4}}[ ]\d{{3,4}}(?![ ]\d)
+            )(?!\d)""",
+        re.VERBOSE,
+    ),
+}
+
+#: A key that is still arriving: everything up to the end could belong to it.
+_OPEN_KEY = re.compile(
+    rf"-----BEGIN {_KIND}{_KEY_HEADERS}(?:(?:{_BREAK}{_BASE64}++)*+"
+    rf"|{_LONG_LINE}*+{_SHORT_LINE}{{0,2}}+){_GAP}*+(?:-[-\w ]{{0,60}}+)?+\Z"
+)
 
 #: Detectors whose format carries a checksum, so a match can be confirmed.
 _VALIDATORS = {"CREDIT_CARD": "luhn", "IBAN": "iban_mod97"}
@@ -108,10 +191,62 @@ class PIIFinding:
     confidence: float = 1.0
 
 
+def _confirm(entity: str, text: str, match: re.Match[str]) -> PIIFinding | None:
+    """What a match amounts to, or ``None`` when it fails the check for its format."""
+    start, end = match.span()
+    if "value" in match.re.groupindex:
+        # What a look-around saw of the value is in this group, not in the match.
+        start, end = min(start, match.start("value")), max(end, match.end("value"))
+    raw = text[start:end]
+    confidence = 1.0
+    validator = _VALIDATORS.get(entity)
+    if validator == "luhn":
+        digits = re.sub(r"[ -]", "", raw)
+        if not (13 <= len(digits) <= 19 and _luhn(digits)):
+            return None
+    elif validator == "iban_mod97":
+        if not _iban_mod97(raw):
+            return None
+    elif entity == "PHONE":
+        # No checksum exists for phone numbers, so reject the two
+        # shapes that produce most false positives: a match that is
+        # really a slice of a longer digit run (an account number,
+        # an unvalidated card), and one with implausible length.
+        if match.re is not _SECOND["PHONE"] and not _plausible_phone(text, match):
+            return None
+        confidence = 0.6
+    elif entity in ("PASSPORT", "IP"):
+        # Formats with no checksum: report, but flag the uncertainty
+        # so a caller can choose to only act on high-confidence hits.
+        confidence = 0.6
+    return PIIFinding(entity, raw, start, end, confidence)
+
+
+def disjoint(text: str, findings: Iterable[PIIFinding]) -> list[PIIFinding]:
+    """The findings in order, without overlaps and without giving up a character.
+
+    Of two matches where one lies inside the other (a card number inside a phone pattern)
+    the longer is kept, as the more specific detection. Where they only overlap, the later
+    one is cut back to what the first leaves. It used to be dropped, and
+    `+1 415-555-2671jane@acme.com` kept its `jane@acme.com`.
+    """
+    kept: list[PIIFinding] = []
+    for f in sorted(findings, key=lambda f: (f.start, -f.end)):
+        start = f.start
+        if kept and start < kept[-1].end:
+            if f.end <= kept[-1].end:
+                continue
+            start = kept.pop().start if f.entity == kept[-1].entity else kept[-1].end
+        kept.append(PIIFinding(f.entity, text[start : f.end], start, f.end, f.confidence))
+    return kept
+
+
 @dataclass(slots=True)
 class PIIResult:
     text: str
     findings: list[PIIFinding] = field(default_factory=list)
+    flagged: bool = False
+    """The findings are still in ``text``: the action was ``flag``."""
 
     @property
     def found(self) -> bool:
@@ -128,49 +263,34 @@ class PIIRedactor:
     def __init__(self, settings: SecuritySettings | None = None) -> None:
         self.settings = settings or get_settings().security
         self.entities = [e.upper() for e in self.settings.pii_entities]
+        self._patterns = [
+            (entity, pattern)
+            for entity in self.entities
+            for pattern in (_DETECTORS[entity], _SECOND.get(entity))
+            if pattern is not None
+        ]
 
     def detect(self, text: str) -> list[PIIFinding]:
-        if not text:
-            return []
-        findings: list[PIIFinding] = []
-        for entity in self.entities:
-            pattern = _DETECTORS.get(entity)
-            if pattern is None:
-                continue
-            validator = _VALIDATORS.get(entity)
-            for match in pattern.finditer(text):
-                raw = match.group(0)
-                confidence = 1.0
-                if validator == "luhn":
-                    digits = re.sub(r"[ -]", "", raw)
-                    if not (13 <= len(digits) <= 19 and _luhn(digits)):
-                        continue
-                elif validator == "iban_mod97":
-                    if not _iban_mod97(raw):
-                        continue
-                elif entity == "PHONE":
-                    # No checksum exists for phone numbers, so reject the two
-                    # shapes that produce most false positives: a match that is
-                    # really a slice of a longer digit run (an account number,
-                    # an unvalidated card), and one with implausible length.
-                    if not _plausible_phone(text, match):
-                        continue
-                    confidence = 0.6
-                elif entity in ("PASSPORT", "IP"):
-                    # Formats with no checksum: report, but flag the uncertainty
-                    # so a caller can choose to only act on high-confidence hits.
-                    confidence = 0.6
-                findings.append(PIIFinding(entity, raw, match.start(), match.end(), confidence))
-        # Overlapping matches (a card number inside a phone pattern): keep the
-        # longest, which is the more specific detection.
-        findings.sort(key=lambda f: (f.start, -(f.end - f.start)))
-        kept: list[PIIFinding] = []
-        last_end = -1
-        for f in findings:
-            if f.start >= last_end:
-                kept.append(f)
-                last_end = f.end
-        return kept
+        return disjoint(text, [finding for _, finding in self.scan(text) if finding])
+
+    def scan(
+        self, text: str, start: int = 0, resume: Mapping[re.Pattern[str], int] | None = None
+    ) -> Iterator[tuple[re.Match[str], PIIFinding | None]]:
+        """Every match from ``start`` on, with the finding it amounts to, if any.
+
+        A match that fails its check matters too. It uses up the text it spans, so where a
+        pattern looks next, and what it finds there, depends on it. A stream scans an
+        answer in parts and gives back in ``resume`` how far each pattern had got.
+        """
+        resume = resume or {}
+        for entity, pattern in self._patterns:
+            for match in pattern.finditer(text, resume.get(pattern, start)):
+                yield match, _confirm(entity, text, match)
+
+    def open_key(self, text: str) -> int:
+        """Where a private key that ``text`` breaks off in begins, or its length."""
+        key = _OPEN_KEY.search(text) if "PRIVATE_KEY" in self.entities else None
+        return key.start() if key else len(text)
 
     def redact(self, text: str, *, action: str | None = None) -> PIIResult:
         """Rewrite detected PII. ``hash`` keeps values joinable across records
@@ -178,13 +298,20 @@ class PIIRedactor:
         useful when the corpus needs entity consistency after redaction."""
         if not self.settings.enable_pii_redaction or not text:
             return PIIResult(text=text)
-        findings = self.detect(text)
+        return self.rewrite(text, self.detect(text), action=action)
+
+    def rewrite(
+        self, text: str, findings: list[PIIFinding], *, action: str | None = None
+    ) -> PIIResult:
+        """The second half of :meth:`redact`, for a stream: only it knows which
+        findings are complete, and rewriting one that is still arriving lets the
+        rest of the value through."""
         if not findings:
             return PIIResult(text=text)
 
         mode = action or self.settings.pii_action
         if mode == "flag":
-            return PIIResult(text=text, findings=findings)
+            return PIIResult(text=text, findings=findings, flagged=True)
 
         out: list[str] = []
         cursor = 0

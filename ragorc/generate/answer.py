@@ -313,6 +313,7 @@ class AnswerGenerator:
                 # reader asks of every answer, not only the ones that warned.
                 "scaffold_leak": report.scaffold_leak,
                 "pii_redacted": report.pii_entities,
+                "pii_flagged": report.pii_flagged,
                 "warnings": report.warnings,
             },
             "unsupported_claims": unsupported,
@@ -414,6 +415,8 @@ class AnswerGenerator:
                 scaffold_leak=leaks.scaffold_leak,
                 pii_entities=leaks.entities,
             )
+        if leaks.flagged:
+            log.info("stream_answer_flagged", pii_entities=leaks.flagged)
 
     # -- helpers -----------------------------------------------------------
     def _abstained(

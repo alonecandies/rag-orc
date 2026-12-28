@@ -306,7 +306,8 @@ default.
 
 Detectors: EMAIL, PHONE, CREDIT_CARD (Luhn), SSN, IBAN (mod-97), IP, AWS keys,
 private keys, JWTs. Actions: `redact`, `hash` (stable, so entities stay joinable
-after redaction), `flag`.
+after redaction), `flag`. A name in `security.pii_entities` that has no detector is
+refused when the settings load.
 
 ## 6. Secrets and logs
 
@@ -405,11 +406,14 @@ Two checks run on every answer, and both **remove** rather than report:
   in the next turn's context.
 
 `answer.metadata["validation"]` reports `pii_redacted` and `scaffold_leak`, so a
-caller can tell that an answer was rewritten.
+caller can tell that an answer was rewritten. With `pii_action: flag` the personal
+data stays in the answer, and its kinds are under `pii_flagged` instead.
 
 Both run on `/query/stream` too. Groundedness genuinely cannot: it needs the
 whole answer, and you cannot un-emit a token. These are regexes over emitted
-text, so the only thing they need is a 96-character held-back tail so a pattern
-split across two deltas is still seen whole. The bound is real — a construction
-longer than the window can still straddle it, and the complete-answer path is
-the one to use when that matters.
+text, so the only thing they need is a held-back tail so a pattern split across
+two deltas is still seen whole: 96 characters, or all of an address, a JWT or a
+private key that is still arriving. A stream loses the same personal data as the
+complete answer. For scaffolding the bound is real — a tag longer than the window
+can still straddle it, and the complete-answer path is the one to use when that
+matters.
