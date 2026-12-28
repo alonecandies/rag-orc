@@ -29,6 +29,7 @@ wrap_untrusted(text, *, tag="untrusted_document", index=None) -> str
 PIIRedactor(settings=None)
     detect(text) -> list[PIIFinding]
     redact(text, *, action=None) -> PIIResult
+    redact_nested(value) -> tuple[value, kinds]        # every text inside it; ids stay
 
 KeyedRateLimiter.from_settings(settings=None)
     async check(key) -> None                           # raises RateLimited

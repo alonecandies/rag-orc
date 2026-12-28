@@ -33,7 +33,10 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields, is_dataclass, replace
+from ipaddress import IPv4Address
+from pathlib import PurePath
+from typing import Any, TypeVar
 
 import structlog
 
@@ -42,6 +45,8 @@ from ragorc.core.settings import SecuritySettings, get_settings
 log = structlog.get_logger(__name__)
 
 __all__ = ["PIIFinding", "PIIRedactor"]
+
+_T = TypeVar("_T")
 
 # The pieces of PRIVATE_KEY. A quoted key is seldom the file it came from: it gets
 # indented, escaped or put on one line, so `_GAP` is what may stand between its lines.
@@ -140,6 +145,21 @@ _SECOND: dict[str, re.Pattern[str]] = {
 _OPEN_KEY = re.compile(
     rf"-----BEGIN {_KIND}{_KEY_HEADERS}(?:(?:{_BREAK}{_BASE64}++)*+"
     rf"|{_LONG_LINE}*+{_SHORT_LINE}{{0,2}}+){_GAP}*+(?:-[-\w ]{{0,60}}+)?+\Z"
+)
+
+#: A time or an id as `isoformat()` and `str(uuid)` write them, whose digits pass for a phone
+#: or a card number. Only a value that is nothing else: within a text they could be one.
+_TIME_OR_ID = re.compile(
+    r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:?\d\d)?"
+    r"|[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+)
+
+#: What a caller looks a document, a passage, a tenant or a request up by.
+_ID_NAMES = frozenset(
+    {
+        *("chunk_id", "chunk_ids", "source_chunk_ids", "parent_id", "children_ids"),
+        *("document_id", "document_ids", "source_document_ids", "tenant_id", "request_id"),
+    }
 )
 
 #: Detectors whose format carries a checksum, so a match can be confirmed.
@@ -299,6 +319,59 @@ class PIIRedactor:
         if not self.settings.enable_pii_redaction or not text:
             return PIIResult(text=text)
         return self.rewrite(text, self.detect(text), action=action)
+
+    def redact_nested(self, value: _T) -> tuple[_T, tuple[str, ...]]:
+        """:meth:`redact` for every text inside ``value``, with the kinds that were found.
+
+        Goes into dataclasses, mappings with their keys, and sequences. Ids stay. Whatever
+        changes is a copy: passages belong to whoever retrieved them, and an index in
+        memory hands out its own.
+        """
+        if not self.settings.enable_pii_redaction:
+            return value, ()
+        kinds: dict[str, None] = {}
+
+        def clean(value: Any) -> Any:
+            if isinstance(value, str):
+                if _TIME_OR_ID.fullmatch(value):
+                    return value
+                result = self.redact(value)
+                kinds.update(dict.fromkeys(result.entities))
+                return result.text
+            if isinstance(value, (PurePath, IPv4Address)):  # the JSON of an answer has their text
+                text = str(value)
+                return value if (new := clean(text)) is text else new
+            if isinstance(value, Mapping):
+                # A passage as a cache keeps it. In other mappings, an `id` can be an address.
+                ids = _ID_NAMES | {"id"} if "document_id" in value else _ID_NAMES
+                pairs = [(clean(k), v if k in ids else clean(v), k, v) for k, v in value.items()]
+                if all(new_k is k and new_v is v for new_k, new_v, k, v in pairs):
+                    return value
+                cleaned: dict[Any, Any] = {}
+                for new_k, new_v, _, _ in pairs:
+                    key, n = new_k, len(cleaned)
+                    while key in cleaned:  # two addresses that became the same text
+                        n += 1
+                        key = f"{new_k} ({n})"
+                    cleaned[key] = new_v
+                return cleaned
+            if isinstance(value, (list, tuple, set, frozenset)):
+                items = [clean(item) for item in value]
+                if all(new is item for new, item in zip(items, value, strict=True)):
+                    return value
+                return tuple(items) if isinstance(value, tuple) else type(value)(items)
+            if is_dataclass(value) and not isinstance(value, type):
+                changed = {}
+                for f in fields(value):
+                    if f.name == "id" or f.name in _ID_NAMES:
+                        continue
+                    old = getattr(value, f.name)
+                    if (new := clean(old)) is not old:
+                        changed[f.name] = new
+                return replace(value, **changed) if changed else value
+            return value
+
+        return clean(value), tuple(kinds)
 
     def rewrite(
         self, text: str, findings: list[PIIFinding], *, action: str | None = None

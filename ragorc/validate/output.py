@@ -34,8 +34,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from typing import Any
 
 import structlog
 
@@ -174,11 +176,11 @@ class AnswerValidator:
                 if not citation.quote:
                     continue
                 source = by_id.get(citation.chunk_id)
-                if source is None:
-                    report.unverified_quotes.append(citation.quote[:80])
-                    continue
-                if not self._quote_present(citation.quote, source):
-                    report.unverified_quotes.append(citation.quote[:80])
+                if source is None or not self._quote_present(citation.quote, source):
+                    # Cleaned before the cut, which can go through an address: what is left
+                    # of it then does not look like one to anything that comes later.
+                    quote = self.redactor.redact(citation.quote).text
+                    report.unverified_quotes.append(quote[:80])
             if report.unverified_quotes:
                 report.valid = False
                 report.warnings.append(
@@ -250,6 +252,38 @@ class AnswerValidator:
         return StreamLeakFilter(
             self.redactor if self.settings.security.enable_pii_redaction else None
         )
+
+    def redact(self, answer: Answer) -> Answer:
+        """Take personal data out of everything that ``answer`` carries.
+
+        :meth:`validate` cleans its text. The same address also left in the quote and the
+        claim of a citation, in the passages and their metadata, and in the claims that
+        failed the check.
+
+        For every place that hands an answer out, not only for the one that wrote it: the
+        pipeline writes some itself, and a cache can hold one from before redaction was on.
+        An answer that is clean already stays as it is.
+        """
+        cleaned, kinds = self.redactor.redact_nested(answer)
+        if kinds:
+            cleaned.metadata = self._with_kinds(cleaned.metadata, kinds)
+        return cleaned
+
+    def redact_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """:meth:`redact` for an answer in the form in which a cache keeps it."""
+        cleaned, kinds = self.redactor.redact_nested(payload)
+        if kinds:
+            metadata = self._with_kinds(cleaned.get("metadata") or {}, kinds)
+            cleaned = {**cleaned, "metadata": metadata}
+        return cleaned
+
+    def _with_kinds(self, metadata: Mapping[str, Any], kinds: tuple[str, ...]) -> dict[str, Any]:
+        """``metadata`` that says what was found, next to what :meth:`validate` reported."""
+        flagged = self.settings.security.pii_action == "flag"
+        name = "pii_flagged" if flagged else "pii_redacted"
+        validation = metadata.get("validation") or {}
+        found = list(dict.fromkeys([*(validation.get(name) or ()), *kinds]))
+        return {**metadata, "validation": {**validation, name: found}}
 
     def _strip_leaks(self, answer: Answer, report: OutputReport) -> None:
         """Remove scaffolding and personal data from the answer, and say so.

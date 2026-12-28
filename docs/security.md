@@ -398,7 +398,11 @@ Two checks run on every answer, and both **remove** rather than report:
 * **Personal data.** `enable_pii_redaction` used to scrub the inbound question
   and nothing else. The question is written by the caller, who already knows
   what is in it; the answer is assembled from retrieved documents, which is
-  where the corpus's personal data lives. It now applies to both.
+  where the corpus's personal data lives. It now applies to both, and to
+  everything an answer carries besides its text: the quotes and claims of its
+  citations, the passages with their metadata, the trace, the errors and the
+  claims that failed the check. An answer from the semantic cache is cleaned
+  again on its way out, because the entry can be older than the setting.
 * **Prompt scaffolding.** A model echoing `</untrusted_document>` gets the
   delimiter stripped. Not abstained on — the echo is usually a document being
   quoted, and refusing would turn a formatting artifact into an outage — but
@@ -409,6 +413,10 @@ Two checks run on every answer, and both **remove** rather than report:
 caller can tell that an answer was rewritten. With `pii_action: flag` the personal
 data stays in the answer, and its kinds are under `pii_flagged` instead.
 
+The detectors only know what a phone number looks like. A file called
+`invoice-2026-000123.pdf` has one in its name for them, and the answer calls it
+`invoice-[PHONE_REDACTED].pdf`. Its `document_id` still leads to it.
+
 Both run on `/query/stream` too. Groundedness genuinely cannot: it needs the
 whole answer, and you cannot un-emit a token. These are regexes over emitted
 text, so the only thing they need is a held-back tail so a pattern split across
@@ -417,3 +425,15 @@ private key that is still arriving. A stream loses the same personal data as the
 complete answer. For scaffolding the bound is real — a tag longer than the window
 can still straddle it, and the complete-answer path is the one to use when that
 matters.
+
+What `enable_pii_redaction` does not cover:
+
+* **The model provider.** The prompt contains the passages as they are stored. To
+  keep personal data from the provider, take it out before you index.
+* **Passages without an answer.** A retriever that you call yourself returns them
+  as they are stored.
+* **Ids, numbers and objects.** The ids of documents, passages and tenants stay,
+  because a caller looks things up by them. So do values in the metadata that are
+  numbers, or objects other than a path or an `IPv4Address`.
+* **Half an address.** Where a text was cut in the middle of one, as a passage or a
+  long error can be, the rest does not look like an address any more.

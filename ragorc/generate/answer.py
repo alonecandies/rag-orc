@@ -336,7 +336,7 @@ class AnswerGenerator:
             # reader a citation they cannot follow.
             answer = self.validator.strip_invalid_citations(answer, packed)
 
-        return answer
+        return self.validator.redact(answer)
 
     async def stream(
         self,
@@ -427,7 +427,7 @@ class AnswerGenerator:
         usages: list[Usage],
         route: RouteDecision | None,
     ) -> Answer:
-        return Answer(
+        answer = Answer(
             text=decision.message or self.settings.generation.abstain_message,
             chunks=list(chunks),
             usage=Usage.sum(usages),
@@ -440,6 +440,7 @@ class AnswerGenerator:
             route=route,
             metadata={"abstain_gate": decision.gate, "question": query.text},
         )
+        return self.validator.redact(answer)
 
     @staticmethod
     def _attach_verified_quotes(answer: Answer, result: GroundednessResult) -> None:

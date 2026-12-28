@@ -15,6 +15,8 @@ ValidatedQuery(query: Query, warnings, injection_risk, pii_entities)
 AnswerValidator(settings=None)
     validate(answer: Answer, chunks: list[ScoredChunk]) -> OutputReport
     strip_invalid_citations(answer, chunks) -> Answer
+    redact(answer) -> Answer                 # everything it carries, not only its text
+    redact_payload(payload: dict) -> dict    # the same for an answer from a cache
 OutputReport(valid, warnings, invalid_citations, unverified_quotes,
              scaffold_leak, pii_entities, pii_flagged, citation_coverage)
 build_citations(answer_text, chunks) -> list[Citation]

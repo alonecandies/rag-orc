@@ -162,6 +162,7 @@ from ragorc.server.schemas import (
     StoreHealth,
 )
 from ragorc.validate.input import QueryValidator
+from ragorc.validate.output import AnswerValidator
 
 if TYPE_CHECKING:  # pragma: no cover - see the note in create_app
     from fastapi import Request
@@ -906,6 +907,7 @@ class RagService:
         self.orchestrated = False
         self.linear = _LinearEngine(self.settings)
         self.validator = QueryValidator(self.settings)
+        self.outbound = AnswerValidator(self.settings)
         self.audit = AuditLog(self.settings)
         self.limiter = KeyedRateLimiter.from_settings(self.settings.security)
         self.tenant_bindings = tenant_bindings(self.settings)
@@ -1038,6 +1040,8 @@ class RagService:
                 return cached
 
             answer, pipeline, notes = await self._dispatch(request, query)
+            # A graph of the operator's own need not have done it.
+            answer = self.outbound.redact(answer)
             response = QueryResponse.from_answer(
                 answer,
                 request_id=request_id,
@@ -1323,7 +1327,8 @@ class RagService:
         if hit is None:
             return None
         try:
-            response = QueryResponse.model_validate(hit.answer)
+            # The entry can be older than the setting.
+            response = QueryResponse.model_validate(self.outbound.redact_payload(hit.answer))
         except Exception as exc:  # noqa: BLE001 - a stale shape is a miss
             # The cached payload was written by an older version of this schema.
             # Treating it as a miss is correct; failing the request because a
@@ -1335,7 +1340,7 @@ class RagService:
         response.metadata["cache"] = {
             "tier": "semantic",
             "score": round(hit.score, 4),
-            "cached_question": hit.question[:200],
+            "cached_question": self.outbound.redactor.redact(hit.question).text[:200],
         }
         log.info("query_cache_hit", request_id=request_id, score=round(hit.score, 4))
         return response

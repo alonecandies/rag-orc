@@ -21,11 +21,14 @@ not of a regex over emitted text.
 from __future__ import annotations
 
 import random
+from dataclasses import asdict
+from ipaddress import IPv4Address
+from pathlib import PurePosixPath
 from typing import Any
 
 import pytest
 
-from ragorc.core.models import Answer, Chunk, RetrievalSource, ScoredChunk
+from ragorc.core.models import Answer, Chunk, Citation, RetrievalSource, ScoredChunk
 from ragorc.core.settings import Settings
 from ragorc.security.pii import _DETECTORS, PIIRedactor
 from ragorc.validate.input import QueryValidator
@@ -207,6 +210,327 @@ async def test_the_metadata_says_the_answer_was_rewritten() -> None:
     assert validation["pii_flagged"] == []
     assert validation["scaffold_leak"] is False
     assert "ada@example.com" not in answer.text
+
+
+# ---------------------------------------------------------------------------
+# Everything else that an answer carries
+# ---------------------------------------------------------------------------
+_ADDRESS = "ada@example.com"
+
+#: Ids as an operator may choose them, and values that every passage from a file or a
+#: database has. The detectors take each of them for a phone number, or a part of it.
+_CHUNK_ID, _DOCUMENT_ID = "415-555-2671", "0912 345 678"
+_LOOKALIKES = {
+    "modified_at": "2026-12-28T16:37:24.261845+00:00",
+    "order_id": "6f1d2c3b-1234-4567-8901-0a1b2c3d4e5f",
+    "row_id": "6F1D2C3B-1234-4567-8901-0A1B2C3D4E5F",
+    "source_document_ids": [_DOCUMENT_ID],
+}
+
+
+def _passage() -> ScoredChunk:
+    """A passage with the address in every text that it brings along."""
+    return ScoredChunk(
+        chunk=Chunk(
+            id=_CHUNK_ID,
+            content=f"Refunds are handled by the owner, {_ADDRESS}, within thirty days.",
+            document_id=_DOCUMENT_ID,
+            contextual_prefix=f"From the mail of {_ADDRESS}.",
+            metadata={
+                "source": f"mail of {_ADDRESS}.txt",
+                "file": PurePosixPath(f"/mail/{_ADDRESS}.txt"),
+                "people": [{"name": "Ada", "mail": _ADDRESS}],
+                "mails_from": {_ADDRESS: 3, "bob@example.com": 5},
+                "page": 3,
+                **_LOOKALIKES,
+            },
+        ),
+        score=1.0,
+        explain={"sql": f"SELECT * FROM owners WHERE mail = '{_ADDRESS}'"},
+    )
+
+
+def _everything(answer: Answer) -> str:
+    """All that a caller gets to see, from the library and over HTTP. Not a list of
+    fields: a new one that carries text has to be in here too."""
+    from ragorc.server.schemas import PipelineName, QueryResponse
+
+    response = QueryResponse.from_answer(
+        answer, request_id="r", question="q", pipeline=PipelineName.NAIVE
+    )
+    return f"{asdict(answer)}\n{response.model_dump_json()}"
+
+
+def _citing(**security: Any) -> Settings:
+    settings = _settings()
+    settings.generation.cite_sources = True
+    for name, value in security.items():
+        setattr(settings.security, name, value)
+    return settings
+
+
+async def _answer(settings: Settings, passage: ScoredChunk, **grade: Any) -> Answer:
+    from ragorc.core.models import Query, RetrievalResult
+    from ragorc.generate.answer import AnswerGenerator
+    from tests.fakes import StubLLM
+
+    llm = StubLLM(
+        text=f"Refunds are handled by the owner, {_ADDRESS} [1].",
+        responses={"GroundednessGrade": {"grounded": True, "score": 0.9, **grade}},
+    )
+    return await AnswerGenerator(llm, settings).generate(
+        Query(text="who handles refunds?"), RetrievalResult(chunks=[passage])
+    )
+
+
+@pytest.mark.parametrize("action", ["redact", "hash"])
+async def test_no_part_of_an_answer_carries_personal_data(action: str) -> None:
+    """Its text was cleaned, and the same address left in the quote of the citation, in
+    its claim, and in the passage: once each in the field next to it."""
+    passage = _passage()
+    answer = await _answer(_citing(pii_action=action), passage)
+
+    (citation,) = answer.citations
+    assert "Refunds are handled by the owner" in citation.quote
+    assert "Refunds are handled by the owner" in citation.claim
+    assert _ADDRESS not in _everything(answer)
+    assert answer.metadata["validation"]["pii_redacted"] == ["EMAIL"]
+
+    # What says where all of this comes from is still there.
+    kept = answer.chunks[0].chunk
+    assert (kept.id, kept.document_id, kept.metadata["page"]) == (_CHUNK_ID, _DOCUMENT_ID, 3)
+    assert list(kept.metadata["mails_from"].values()) == [3, 5]
+    assert (citation.chunk_id, citation.document_id) == (_CHUNK_ID, _DOCUMENT_ID)
+    # The passage belongs to whoever retrieved it, and an index in memory hands out its own.
+    assert passage.chunk.content.count(_ADDRESS) == 1
+    assert passage.chunk.metadata["people"][0]["mail"] == _ADDRESS
+
+
+async def test_nor_does_an_answer_that_was_withheld() -> None:
+    """The claims that failed the check are quoted from the draft, not from what is left
+    of it."""
+    claim = f"{_ADDRESS} handles refunds"
+    answer = await _answer(_citing(), _passage(), grounded=False, unsupported_claims=[claim])
+
+    assert answer.abstained
+    assert "handles refunds" in answer.metadata["unsupported_claims"][0]
+    assert _ADDRESS not in _everything(answer)
+
+
+async def test_nor_does_a_refusal_before_anything_was_generated() -> None:
+    settings = _citing()
+    settings.generation.min_context_chunks = 2
+
+    answer = await _answer(settings, _passage())
+
+    assert answer.abstained
+    assert "Refunds are handled by the owner" in answer.chunks[0].content
+    assert _ADDRESS not in _everything(answer)
+    assert answer.metadata["validation"]["pii_redacted"] == ["EMAIL"]
+
+
+async def test_a_timestamp_and_an_id_are_not_taken_for_a_phone_number() -> None:
+    """Every passage from a file has the time of its last change with it. Half of that
+    would be gone, and every answer would say that a phone number had been in it."""
+    settings = _citing()
+    for value in (_CHUNK_ID, _DOCUMENT_ID, *_LOOKALIKES.values()):
+        assert PIIRedactor(settings.security).detect(str(value)), "the sample must be a lookalike"
+
+    answer = await _answer(settings, _passage())
+
+    kept = answer.chunks[0].chunk.metadata
+    assert {name: kept[name] for name in _LOOKALIKES} == _LOOKALIKES
+
+
+def test_no_entry_is_lost_when_addresses_become_the_same_text() -> None:
+    """Not even next to one that is left from an earlier cleaning."""
+    counts = {"[EMAIL_REDACTED] (3)": 0, "a@example.com": 1, "b@example.com": 2, "c@example.com": 3}
+
+    cleaned, _ = PIIRedactor(_settings().security).redact_nested(counts)
+
+    assert list(cleaned.values()) == [0, 1, 2, 3]
+    assert "example.com" not in str(cleaned)
+
+
+def test_a_network_address_is_cleaned_as_an_object_too() -> None:
+    """A driver returns one for such a column, and only the server's JSON makes it a text."""
+    passage = Chunk(id="c0", content="", metadata={"client": IPv4Address("203.0.113.7")})
+    answer = Answer(text="ok", chunks=[ScoredChunk(chunk=passage, score=1.0)])
+
+    cleaned = AnswerValidator(_settings()).redact(answer)
+
+    assert "203.0.113.7" not in _everything(cleaned)
+
+
+async def test_flag_reports_the_other_parts_and_leaves_them() -> None:
+    """The model did not repeat the address, so only the passage has it."""
+    from ragorc.core.models import Query, RetrievalResult
+    from ragorc.generate.answer import AnswerGenerator
+    from tests.fakes import StubLLM
+
+    llm = StubLLM(text="Refunds take up to thirty days [1].")
+    answer = await AnswerGenerator(llm, _citing(pii_action="flag")).generate(
+        Query(text="how long do refunds take?"), RetrievalResult(chunks=[_passage()])
+    )
+
+    assert answer.chunks[0].content == _passage().content
+    assert answer.metadata["validation"]["pii_flagged"] == ["EMAIL"]
+    assert answer.metadata["validation"]["pii_redacted"] == []
+
+
+async def test_the_other_parts_are_left_alone_unless_redaction_is_on() -> None:
+    passage = _passage()
+    answer = await _answer(_citing(enable_pii_redaction=False), passage)
+
+    assert answer.chunks[0].chunk is passage.chunk
+    assert _ADDRESS in answer.citations[0].quote
+
+
+def test_an_address_is_not_cut_before_it_is_found() -> None:
+    """The report keeps 80 characters of a quote. What was left of an address at the end
+    of them no longer looked like one."""
+    quote = "The owner of all refunds, whom nobody else may ever contact by mail, is " + _ADDRESS
+    assert _ADDRESS not in quote[:80]
+    assert "ada@" in quote[:80]
+    answer = Answer(text="ok", citations=[Citation(chunk_id="c0", quote=quote)])
+
+    report = AnswerValidator(_settings()).validate(answer, _chunks(1))
+
+    (reported,) = report.unverified_quotes
+    assert "ada@" not in reported
+
+
+def _pipeline(settings: Settings, generator: Any = None) -> Any:
+    from ragorc.core.models import Query, RetrievalResult
+    from ragorc.generate.answer import AnswerGenerator
+    from ragorc.pipeline.builder import RAGPipeline
+    from tests.fakes import StubLLM
+
+    class Corpus:
+        name = "corpus"
+
+        async def retrieve(self, query: Query, **kw: Any) -> list[ScoredChunk]:
+            return [_passage()]
+
+        async def retrieve_detailed(self, query: Query, **kw: Any) -> RetrievalResult:
+            return RetrievalResult(chunks=[_passage()])
+
+    settings.cache.semantic_enabled = False  # it would load a model and look for a database
+    llm = StubLLM(text=f"Hello! Write to {_ADDRESS}.")
+    return RAGPipeline(
+        settings=settings,
+        llm=llm,
+        retriever=Corpus(),
+        generator=generator or AnswerGenerator(llm, settings),
+    )
+
+
+async def test_an_answer_without_a_lookup_is_cleaned_too() -> None:
+    """No generator is asked, and no validator: the model answers the question directly."""
+    from ragorc.core.models import DataStore, Query, RouteDecision, Usage
+
+    class Direct:
+        async def route(self, query: Query) -> tuple[RouteDecision, Usage]:
+            return RouteDecision(stores=(DataStore.NONE,)), Usage()
+
+    pipeline = _pipeline(_citing())
+    pipeline._router = Direct()
+
+    answer = await pipeline.query("hello", pipeline="adaptive")
+
+    assert answer.metadata["retrieval"] == "skipped"
+    assert answer.text == "Hello! Write to [EMAIL_REDACTED]."
+    assert answer.metadata["validation"] == {"pii_redacted": ["EMAIL"]}
+
+
+async def test_an_answer_after_a_failure_is_cleaned_too() -> None:
+    """The pipeline writes it itself, with the passages and with the error, which quotes
+    what the model said."""
+
+    class Failing:
+        async def generate(self, *args: Any, **kwargs: Any) -> Answer:
+            raise ValueError(f"not JSON: Refunds are handled by {_ADDRESS}")
+
+    pipeline = _pipeline(_citing(), Failing())
+    events: list[Any] = []
+    pipeline._audit.record = events.append
+
+    answer = await pipeline.query("who handles refunds?", pipeline="naive")
+
+    assert answer.abstained
+    assert "not JSON" in str(answer.metadata["errors"])
+    assert answer.chunks
+    assert _ADDRESS not in _everything(answer)
+    assert _ADDRESS not in str(events)
+
+
+async def test_an_answer_from_a_graph_of_the_operator_is_cleaned_too() -> None:
+    """The HTTP service takes any graph, and what that returns has met no validator."""
+    from ragorc.server.app import RagService
+    from ragorc.server.schemas import QueryRequest
+
+    class Graph:
+        async def query(self, question: str) -> dict[str, Any]:
+            return {"answer": f"Refunds are handled by the owner, {_ADDRESS}."}
+
+    service = RagService(_citing())
+    service.engine, service.orchestrated = Graph(), True
+
+    response = await service.query(QueryRequest(question="who handles refunds?"))
+
+    assert response.answer == "Refunds are handled by the owner, [EMAIL_REDACTED]."
+
+
+class _Cached:
+    """A semantic cache with one entry, from before redaction was switched on."""
+
+    def __init__(self, answer: dict[str, Any]) -> None:
+        self.answer = answer
+
+    async def get(self, question: str, **kwargs: Any) -> Any:
+        from ragorc.cache.semantic import SemanticHit
+
+        return SemanticHit(self.answer, f"what did {_ADDRESS} order?", 0.99, 0.0)
+
+
+async def test_an_answer_from_the_cache_is_cleaned_too() -> None:
+    """With the question that it was given to, which another caller had asked."""
+    quote = f"Refunds are handled by the owner, {_ADDRESS}."
+    pipeline = _pipeline(_citing())
+    pipeline._semantic_cache = _Cached(
+        {"text": quote, "citations": [{"chunk_id": _CHUNK_ID, "quote": quote, "claim": quote}]}
+    )
+
+    answer = await pipeline.query("who handles refunds?")
+
+    assert "Refunds are handled by the owner" in answer.citations[0].quote
+    assert answer.metadata["cache"]["cached_question"].startswith("what did ")
+    assert _ADDRESS not in _everything(answer)
+
+
+async def test_the_http_cache_is_cleaned_too() -> None:
+    """Its ids stay as well: they are the same whether an answer is fresh or not."""
+    from ragorc.core.models import Query
+    from ragorc.server.app import RagService
+
+    quote = f"Refunds are handled by the owner, {_ADDRESS}."
+    service = RagService(_citing())
+    service.semantic = _Cached(
+        {
+            "question": f"what did {_ADDRESS} order?",
+            "answer": quote,
+            "citations": [{"chunk_id": _CHUNK_ID, "quote": quote, "claim": quote}],
+            "chunks": [{"id": _CHUNK_ID, "document_id": _DOCUMENT_ID, "content": quote}],
+        }
+    )
+
+    response = await service._cache_get(Query(text="who handles refunds?"), request_id="r")
+
+    assert response is not None
+    assert "Refunds are handled by the owner" in response.citations[0].quote
+    assert response.citations[0].chunk_id == response.chunks[0].id == _CHUNK_ID
+    assert response.chunks[0].document_id == _DOCUMENT_ID
+    assert _ADDRESS not in response.model_dump_json()
 
 
 # ---------------------------------------------------------------------------

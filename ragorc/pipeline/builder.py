@@ -115,6 +115,7 @@ from ragorc.security.audit import AuditLog, current_principal
 from ragorc.security.ratelimit import KeyedRateLimiter
 from ragorc.security.tenancy import graph_legs_refused, require_tenant
 from ragorc.translate import build_translators
+from ragorc.validate.output import AnswerValidator
 
 log = structlog.get_logger(__name__)
 
@@ -468,6 +469,7 @@ class RAGPipeline:
         self._lazy_legs: dict[str, _LazyRetriever] = {}
         self._ratelimiter = KeyedRateLimiter.from_settings(self.settings.security)
         self._audit = AuditLog(self.settings)
+        self._outbound = AnswerValidator(self.settings)
         self._closed = False
 
     # ------------------------------------------------------------------
@@ -1750,6 +1752,9 @@ class RAGPipeline:
             "generate_iterations": int(state.get("generate_iterations") or 0),
             "search_mode": state.get("search_mode"),
         }
+        # Also what no generator wrote: a direct answer, and the passages and the errors
+        # of a failed run.
+        answer = self._outbound.redact(answer)
         self._audit.answered(
             tenant_id=state.get("tenant_id"),
             cost_usd=answer.usage.cost_usd,
@@ -1852,7 +1857,8 @@ class RAGPipeline:
             },
         }
         log.info("semantic_cache_served", score=round(hit.score, 4))
-        return answer
+        # The entry can be older than the setting.
+        return self._outbound.redact(answer)
 
     async def _cache_set(
         self,
