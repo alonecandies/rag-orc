@@ -60,7 +60,11 @@ services:
       RAGORC_SECURITY__ENFORCE_TENANT_ISOLATION: "false"
       RAGORC_OBSERVABILITY__LOG_LEVEL: WARNING
       # Supplied from the host environment / .env — never baked into the image.
-      RAGORC_LLM__API_KEY: ${RAGORC_LLM__API_KEY:?set RAGORC_LLM__API_KEY in .env}
+      # Not `:?`. Compose interpolates every service in the file, whichever one is
+      # run, so a required variable here also stops `run integration` wherever no
+      # key is set, which includes every CI runner. scripts/e2e_check.py refuses
+      # an empty key itself.
+      RAGORC_LLM__API_KEY: ${RAGORC_LLM__API_KEY:-}
       RAGORC_LLM__MODEL: ${RAGORC_LLM__MODEL:-anthropic/claude-sonnet-4.5}
       RAGORC_LLM__FAST_MODEL: ${RAGORC_LLM__FAST_MODEL:-google/gemini-2.5-flash-lite}
     depends_on:

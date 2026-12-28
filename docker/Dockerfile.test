@@ -29,13 +29,14 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 
 # Installed by name rather than from pyproject.toml so a change to an unrelated
-# extra does not invalidate this layer on every run.
+# extra does not invalidate this layer on every run. The ranges are the ones there:
+# without its caps, this suite would vouch for versions the package refuses.
 RUN pip install \
       "pydantic>=2.9,<3" "pydantic-settings>=2.5,<3" \
-      "orjson>=3.10" "httpx[http2]>=0.27" "tenacity>=9.0" "numpy>=1.26" \
-      "tiktoken>=0.8" "structlog>=24.4" "cachetools>=5.5" "sqlglot>=25.24" \
-      "qdrant-client>=1.12" "psycopg[binary,pool]>=3.2" "pgvector>=0.3.6" \
-      "neo4j>=5.25" \
+      "orjson>=3.12,<4" "httpx[http2]>=0.28,<1" "tenacity>=9.0,<10" \
+      "numpy>=2.0,<3" "tiktoken>=0.8,<1" "structlog>=26.0,<27" \
+      "cachetools>=7.0,<8" "sqlglot>=30.0,<31" "qdrant-client>=1.19,<2" \
+      "psycopg[binary,pool]>=3.3,<4" "pgvector>=0.5,<1" "neo4j>=6.0,<7" \
       "pytest>=8.3" "pytest-asyncio>=0.24"
 
 # The source is mounted at run time, so an edit needs no rebuild.

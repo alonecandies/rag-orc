@@ -17,7 +17,10 @@ from typer.testing import CliRunner
 
 from ragorc.cli import app
 
-runner = CliRunner()
+# Typer forces a colour terminal when GITHUB_ACTIONS is set, and the styling splits
+# `--limit` into two spans, so asserting on the literal passed everywhere except CI.
+# A dumb terminal gets the same plain text in both places.
+runner = CliRunner(env={"TERM": "dumb"})
 
 COMMANDS = [
     "init",
