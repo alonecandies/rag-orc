@@ -78,6 +78,7 @@ from ragorc.core.errors import (
 from ragorc.core.models import Query
 from ragorc.core.settings import Settings, get_settings
 from ragorc.core.telemetry import configure_logging
+from ragorc.security.audit import acting_as
 from ragorc.security.tenancy import scope_filter
 from ragorc.server.app import RagService, load_eval_items
 from ragorc.server.schemas import (
@@ -675,9 +676,7 @@ def documents(
     `--source` matches a substring of the path, which is how you get from "I
     deleted this file" to the id that removes it.
     """
-    settings = _settings(
-        RAGORC_QDRANT__COLLECTION=collection, RAGORC_TENANT_ID=tenant
-    )
+    settings = _settings(RAGORC_QDRANT__COLLECTION=collection, RAGORC_TENANT_ID=tenant)
 
     async def run() -> None:
         async with _service(settings) as service:
@@ -734,9 +733,7 @@ def delete(
     Confirms first unless `--yes`, because this is the one command in the CLI that
     destroys data.
     """
-    settings = _settings(
-        RAGORC_QDRANT__COLLECTION=collection, RAGORC_TENANT_ID=tenant
-    )
+    settings = _settings(RAGORC_QDRANT__COLLECTION=collection, RAGORC_TENANT_ID=tenant)
     ids = [i for i in document_ids if i]
     if not ids:
         err.print("[yellow]no document ids given[/yellow]")
@@ -751,7 +748,8 @@ def delete(
 
     async def run() -> None:
         async with _service(settings) as service:
-            report = await service.engine.delete(ids, tenant_id=tenant)
+            with acting_as("cli"):
+                report = await service.engine.delete(ids, tenant_id=tenant)
 
         # The exit status is a property of the outcome, not of the rendering.
         # `--json` used to `return` from inside this branch, above both checks

@@ -33,6 +33,7 @@ PIIRedactor(settings=None)
 KeyedRateLimiter.from_settings(settings=None)
     async check(key) -> None                           # raises RateLimited
 AuditLog(settings=None)                                # .query / .blocked / .generated_query / .answered
+audit.acting_as(principal)                             # names the caller on every audit line written inside
 require_tenant(tenant_id, settings=None) -> str | None
 scope_filter(...) / scope_sql_where(...) / scope_cypher_where(...)
 require_generated_query_isolation(target, settings) -> None   # raises unless declared

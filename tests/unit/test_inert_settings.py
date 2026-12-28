@@ -90,9 +90,7 @@ def test_no_setting_is_reported_without_being_read() -> None:
     """The invariant, across every section — not just the one that last broke."""
     fields = _leaf_fields()
     behavioural = _behavioural_readers(set(fields))
-    inert = sorted(
-        f for f in fields if f not in behavioural and f not in _DICT_VALUED_READERS
-    )
+    inert = sorted(f for f in fields if f not in behavioural and f not in _DICT_VALUED_READERS)
     assert not inert, (
         "these settings have no reader outside a log line or a describe() dict, "
         f"so they report a feature as configured and change nothing: {inert}"
@@ -107,7 +105,9 @@ def test_the_allowlist_entries_still_have_their_reader(field: str) -> None:
 
     root = pathlib.Path(__file__).resolve().parents[2] / "ragorc"
     pattern = re.compile(rf'["\']{field}["\']\s*:\s*[\w.]*\b{field}\b')
-    hits = [p for p in root.rglob("*.py") if p.name != "settings.py" and pattern.search(p.read_text())]
+    hits = [
+        p for p in root.rglob("*.py") if p.name != "settings.py" and pattern.search(p.read_text())
+    ]
     assert hits, f"{field} is allowlisted as a dict value and is no longer read as one"
 
 
@@ -243,6 +243,28 @@ def test_log_prompts_decides_whether_the_question_is_recorded(
     assert ("question" in records[0]) is enabled, records[0]
     if enabled:
         assert records[0]["question"] == "who approves refunds?"
+
+
+def test_a_recorded_question_has_lost_its_personal_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The service hands over what its validator left of a question. Whoever asks the
+    pipeline directly is audited before the validator has run, and their question went
+    into the log as they typed it."""
+    from ragorc.security.audit import AuditLog
+
+    audit = AuditLog(
+        _settings(
+            observability={"log_prompts": True},
+            security={"audit_log_enabled": True, "enable_pii_redaction": True},
+        )
+    )
+    records = _records(
+        monkeypatch,
+        audit,
+        lambda a: a.query(
+            tenant_id=None, principal=None, question="what did ada@example.com order?"
+        ),
+    )
+    assert records[0]["question"] == "what did [EMAIL_REDACTED] order?"
 
 
 @pytest.mark.parametrize("enabled", [False, True])

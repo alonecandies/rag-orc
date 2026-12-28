@@ -12,20 +12,33 @@ customer data becomes the thing it was meant to protect against. Set
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import os
+from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import orjson
 import structlog
 
 from ragorc.core.models import utcnow
 from ragorc.core.settings import Settings, get_settings
+from ragorc.security.pii import PIIRedactor
 
 log = structlog.get_logger("ragorc.audit")
 
-__all__ = ["MAX_LOGGED_CHARS", "AuditEvent", "AuditLog"]
+T = TypeVar("T")
+
+__all__ = [
+    "MAX_LOGGED_CHARS",
+    "AuditEvent",
+    "AuditLog",
+    "acting_as",
+    "current_principal",
+    "each_acting_as",
+]
 
 MAX_LOGGED_CHARS = 4000
 """Cap on recorded question and answer text.
@@ -33,6 +46,46 @@ MAX_LOGGED_CHARS = 4000
 An audit line is meant to be greppable and shippable to a log pipeline; an
 unbounded answer would put a whole context window on one line. Generous enough
 that the truncation is rare and the text is still useful when it happens."""
+
+
+_principal: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "ragorc_principal", default=None
+)
+
+
+@contextlib.contextmanager
+def acting_as(principal: str) -> Iterator[None]:
+    """Name ``principal`` on every audit line written inside, however deep.
+
+    Deletions, answers and generated statements are audited by the pipeline, which is
+    told the tenant and not the caller, so their lines said ``principal: null``.
+    """
+    token = _principal.set(principal)
+    try:
+        yield
+    finally:
+        _principal.reset(token)
+
+
+async def each_acting_as(principal: str, items: AsyncIterator[T]) -> AsyncIterator[T]:
+    """``items``, with each of them produced inside :func:`acting_as`.
+
+    For a generator, which must not hold :func:`acting_as` across a ``yield``: it runs in
+    the context of its reader, so the name would be on what the reader does between two
+    items, and on everything after a reader that stops early.
+    """
+    while True:
+        with acting_as(principal):
+            try:
+                item = await anext(items)
+            except StopAsyncIteration:
+                return
+        yield item
+
+
+def current_principal() -> str | None:
+    """Who the surrounding :func:`acting_as` names, if there is one."""
+    return _principal.get()
 
 
 @dataclass(slots=True)
@@ -50,7 +103,7 @@ class AuditEvent:
             "action": self.action,
             "outcome": self.outcome,
             "tenant_id": self.tenant_id,
-            "principal": self.principal,
+            "principal": self.principal or current_principal(),
             "rule": self.rule,
             **(self.detail or {}),
         }
@@ -73,6 +126,7 @@ class AuditLog:
         #: Decided here rather than at the eight call sites, because a predicate
         #: each caller spells out is the shape half this library's defects take.
         self.log_prompts = self.settings.observability.log_prompts
+        self._redactor = PIIRedactor(self.settings.security)
         self._path: Path | None = None
         if self.settings.security.audit_log_path:
             self._path = Path(self.settings.security.audit_log_path)
@@ -103,10 +157,10 @@ class AuditLog:
         """
         detail: dict[str, Any] = {"query_length": len(question)}
         if self.log_prompts:
-            detail["question"] = question[:MAX_LOGGED_CHARS]
-        self.record(
-            AuditEvent("query", tenant_id=tenant_id, principal=principal, detail=detail)
-        )
+            # Redacted here for whoever asks the pipeline directly: it writes this line
+            # before its first node, the validator, has seen the question.
+            detail["question"] = self._redactor.redact(question).text[:MAX_LOGGED_CHARS]
+        self.record(AuditEvent("query", tenant_id=tenant_id, principal=principal, detail=detail))
 
     def deleted(self, *, tenant_id: str | None, documents: int) -> None:
         """Record a deletion request before it runs.
@@ -144,6 +198,7 @@ class AuditLog:
         grounded: bool,
         streamed: bool = False,
         answer: str = "",
+        principal: str | None = None,
     ) -> None:
         """Record that a question was answered, and what it cost.
 
@@ -156,12 +211,15 @@ class AuditLog:
             AuditEvent(
                 "answer",
                 tenant_id=tenant_id,
+                principal=principal,
                 detail={
                     "cost_usd": round(cost_usd, 6),
                     "chunks": chunks,
                     "grounded": grounded,
                     "streamed": streamed,
-                    **({"answer": answer[:MAX_LOGGED_CHARS]} if self.log_prompts and answer else {}),
+                    **(
+                        {"answer": answer[:MAX_LOGGED_CHARS]} if self.log_prompts and answer else {}
+                    ),
                 },
             )
         )

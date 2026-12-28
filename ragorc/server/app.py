@@ -131,7 +131,7 @@ from ragorc.core.telemetry import (
     timed,
     trace_step,
 )
-from ragorc.security.audit import AuditLog
+from ragorc.security.audit import AuditLog, acting_as, each_acting_as
 from ragorc.security.ratelimit import KeyedRateLimiter
 from ragorc.security.tenancy import (
     ANONYMOUS,
@@ -727,8 +727,7 @@ class _LinearEngine:
         if store_errors:
             answer.metadata["errors"] = [f"{store}: {why}" for store, why in store_errors.items()]
             warnings.extend(
-                f"{store} was unavailable; the answer may be incomplete"
-                for store in store_errors
+                f"{store} was unavailable; the answer may be incomplete" for store in store_errors
             )
         return answer, resolved, warnings
 
@@ -783,9 +782,7 @@ class _LinearEngine:
         concurrent calls — both observed caller B's metadata, and the pipeline was
         left holding caller A's.
         """
-        return await self.ingest_pipeline.ingest(
-            target, force=force, loader_options=loader_options
-        )
+        return await self.ingest_pipeline.ingest(target, force=force, loader_options=loader_options)
 
     # -- stages ------------------------------------------------------------
     async def _route(self, query: Query) -> tuple[RouteDecision | None, Usage]:
@@ -1033,7 +1030,7 @@ class RagService:
     ) -> QueryResponse:
         """Answer one question, inside a fresh trace and cost ledger."""
         request_id = request_id or _new_request_id()
-        with self._request_context(request_id) as ledger:
+        with self._request_context(request_id) as ledger, acting_as(principal):
             query, warnings = self.prepare(request, principal=principal)
 
             cached = await self._cache_get(query, request_id=request_id, pipeline=request.pipeline)
@@ -1110,7 +1107,7 @@ class RagService:
                 yield "warning", warning
 
             emitted = 0
-            async for delta in self._deltas(request, query):
+            async for delta in each_acting_as(principal, self._deltas(request, query)):
                 emitted += 1
                 yield "token", delta
 
@@ -1431,7 +1428,7 @@ class RagService:
         that one does not need a second step.
         """
         request_id = request_id or _new_request_id()
-        with self._request_context(request_id):
+        with self._request_context(request_id), acting_as(principal):
             tenant = resolve_tenant(
                 request.tenant_id or self.settings.tenant_id,
                 principal=principal,
@@ -1617,13 +1614,16 @@ class RagService:
                 top_k=request.top_k,
                 pipeline=pipeline,
             )
-            with new_request_context(
-                request_id=_new_request_id(),
-                # Honoured here too: a step trace records what each stage did with
-                # the retrieved passages, so `trace_enabled=false` is a privacy
-                # decision and a wiring that ignores it is a wiring where the
-                # decision does not hold.
-                trace=self.settings.observability.trace_enabled,
+            with (
+                new_request_context(
+                    request_id=_new_request_id(),
+                    # Honoured here too: a step trace records what each stage did with
+                    # the retrieved passages, so `trace_enabled=false` is a privacy
+                    # decision and a wiring that ignores it is a wiring where the
+                    # decision does not hold.
+                    trace=self.settings.observability.trace_enabled,
+                ),
+                acting_as(principal),
             ):
                 query, _warnings = self.prepare(body, principal=principal)
                 result, _pipeline, _notes = await self._dispatch(body, query)
@@ -2380,9 +2380,7 @@ def create_app(settings: Settings | None = None) -> Any:
         if not candidate:
             return False
         return any(
-            hmac.compare_digest(candidate, k.encode())
-            for k in resolved.server.api_keys
-            if k
+            hmac.compare_digest(candidate, k.encode()) for k in resolved.server.api_keys if k
         )
 
     async def guard(
@@ -2645,9 +2643,7 @@ def create_app(settings: Settings | None = None) -> Any:
         # Bounded like `/query` and `GET /documents`; see the note there on why
         # ingest and eval stay exempt.
         async with asyncio.timeout(resolved.server.request_timeout_s):
-            return await service.delete(
-                body, request_id=_request_id(request), principal=principal
-            )
+            return await service.delete(body, request_id=_request_id(request), principal=principal)
 
     @app.post(
         "/eval",
@@ -2839,7 +2835,6 @@ def _install_middleware(app: Any, settings: Settings) -> None:
                 ),
                 request_id,
             )
-
 
         # Bound before the task that runs the endpoint is created, so the
         # endpoint's context inherits it; unbinding afterwards happens in this

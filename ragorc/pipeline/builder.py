@@ -111,7 +111,7 @@ from ragorc.pipeline.state import RAGState, evidence, initial_state, total_usage
 from ragorc.retrieve.compress import build_compressor
 from ragorc.retrieve.hybrid import HybridRetriever
 from ragorc.retrieve.rerank import build_reranker
-from ragorc.security.audit import AuditLog
+from ragorc.security.audit import AuditLog, current_principal
 from ragorc.security.ratelimit import KeyedRateLimiter
 from ragorc.security.tenancy import graph_legs_refused, require_tenant
 from ragorc.translate import build_translators
@@ -664,7 +664,9 @@ class RAGPipeline:
         if self._relational is None:
             from ragorc.stores.postgres.store import PostgresStore
 
-            self._relational = PostgresStore(self.settings, cache=self.cache, dimension=self._relational_dimension())
+            self._relational = PostgresStore(
+                self.settings, cache=self.cache, dimension=self._relational_dimension()
+            )
         return self._relational
 
     async def graph_store(self) -> Any:
@@ -733,7 +735,9 @@ class RAGPipeline:
                 from ragorc.stores.postgres.store import PostgresStore
 
                 if self._relational is None:
-                    self._relational = PostgresStore(self.settings, cache=self.cache, dimension=self._relational_dimension())
+                    self._relational = PostgresStore(
+                        self.settings, cache=self.cache, dimension=self._relational_dimension()
+                    )
                 postgres = self._relational
             self._hybrid = HybridRetriever(
                 self.vector_store, postgres=postgres, settings=self.settings
@@ -777,7 +781,9 @@ class RAGPipeline:
         if self._relational is None:
             from ragorc.stores.postgres.store import PostgresStore
 
-            self._relational = PostgresStore(self.settings, cache=self.cache, dimension=self._relational_dimension())
+            self._relational = PostgresStore(
+                self.settings, cache=self.cache, dimension=self._relational_dimension()
+            )
         return self._relational
 
     @property
@@ -1568,6 +1574,9 @@ class RAGPipeline:
         ) as (_trace, ledger):
             await self._rate_limit(tenant)
             self._audit.query(tenant_id=tenant, principal=None, question=question)
+            # Asked now: a stream the client hung up on is closed by the event loop,
+            # which knows nothing of who was reading it.
+            principal = current_principal()
             chunks = 0
             # Accumulated only when it will be recorded: `log_prompts` is off by
             # default and buffering a whole answer to discard it is a cost with no
@@ -1614,6 +1623,7 @@ class RAGPipeline:
                     # object here: a stream that disconnects halfway still has to
                     # record what left the process.
                     answer="".join(emitted),
+                    principal=principal,
                 )
 
     async def _retrieve_for_stream(
