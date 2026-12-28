@@ -179,9 +179,7 @@ def _scored(n: int, *, with_vectors: bool) -> list[ScoredChunk]:
             vector[i % 4] = 1.0
             chunk.dense = vector
         out.append(
-            ScoredChunk(
-                chunk=chunk, score=1.0 - i / 100, source=RetrievalSource.DENSE, rank=i
-            )
+            ScoredChunk(chunk=chunk, score=1.0 - i / 100, source=RetrievalSource.DENSE, rank=i)
         )
     return out
 
@@ -280,9 +278,7 @@ async def test_every_graph_that_retrieves_wide_also_narrows() -> None:
 
     from ragorc.pipeline.graphs import GRAPHS, build_graph
 
-    settings = _settings(
-        retrieval={"top_k": 10, "fetch_k": 50}, generation={"cite_sources": False}
-    )
+    settings = _settings(retrieval={"top_k": 10, "fetch_k": 50}, generation={"cite_sources": False})
     checked = 0
     for name, spec in GRAPHS.items():
         if "nodes.retrieve" not in inspect.getsource(spec.build):

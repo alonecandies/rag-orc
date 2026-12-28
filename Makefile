@@ -49,13 +49,13 @@ logs: ## Tail service logs
 # ---------------------------------------------------------------------------
 .PHONY: lint
 lint: ## Ruff check + format check
-	$(PY) -m ruff check ragorc tests
-	$(PY) -m ruff format --check ragorc tests
+	$(PY) -m ruff check ragorc tests scripts
+	$(PY) -m ruff format --check ragorc tests scripts
 
 .PHONY: fmt
 fmt: ## Auto-fix and format
-	$(PY) -m ruff check ragorc tests --fix
-	$(PY) -m ruff format ragorc tests
+	$(PY) -m ruff check ragorc tests scripts --fix
+	$(PY) -m ruff format ragorc tests scripts
 
 .PHONY: types
 types: ## mypy

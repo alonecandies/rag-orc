@@ -974,9 +974,7 @@ class GraphGlobalRetriever:
             # Fenced. A community summary is LLM-written from corpus text, so an
             # instruction in an ingested document can survive into it and arrive
             # here as though it were the graph's own analysis.
-            self.prompt.render(
-                question=query.text, report=render_untrusted_passages([report])
-            ),
+            self.prompt.render(question=query.text, report=render_untrusted_passages([report])),
             MapAnswer,
             system=self.prompt.system,
             model=model,

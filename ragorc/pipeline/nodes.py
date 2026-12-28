@@ -480,8 +480,10 @@ class PipelineNodes:
         # deliberately `validate -> retrieve -> generate` because it is the control
         # in benchmarks. Widening it unconditionally handed its generator fifty
         # passages where top_k said ten, at five times the context cost.
-        top_k = self._fetch_k(state) if widen else int(
-            state.get("top_k") or self.settings.retrieval.top_k
+        top_k = (
+            self._fetch_k(state)
+            if widen
+            else int(state.get("top_k") or self.settings.retrieval.top_k)
         )
         try:
             with timed("retrieve"):

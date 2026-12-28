@@ -124,7 +124,12 @@ def test_a_serialized_path_is_verbalized() -> None:
 
 def test_a_serialized_node_renders_as_label_and_name() -> None:
     rendered = _render_value(
-        {"_element_id": "4:x:183", "_labels": ["Company"], "name": "Northwind", "sector": "logistics"}
+        {
+            "_element_id": "4:x:183",
+            "_labels": ["Company"],
+            "name": "Northwind",
+            "sector": "logistics",
+        }
     )
     assert rendered == "Company(Northwind)[sector=logistics]"
     assert "_element_id" not in rendered, "internal ids are meaningless outside the database"
@@ -134,9 +139,12 @@ def test_a_bare_relationship_renders_without_inventing_endpoints() -> None:
     """`_start`/`_end` are element ids, not nodes. Outside a path there is nothing
     to resolve them against, so the honest rendering names neither — which is what
     `_render_relationship` already does for missing endpoints."""
-    assert _render_value(
-        {"_element_id": "5:x:1", "_type": "SUPPLIES", "_start": "4:x:183", "_end": "4:x:184"}
-    ) == "-[SUPPLIES]->"
+    assert (
+        _render_value(
+            {"_element_id": "5:x:1", "_type": "SUPPLIES", "_start": "4:x:183", "_end": "4:x:184"}
+        )
+        == "-[SUPPLIES]->"
+    )
 
 
 def test_a_plain_dict_is_still_a_plain_dict() -> None:

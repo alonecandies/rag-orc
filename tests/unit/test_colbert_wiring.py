@@ -185,9 +185,7 @@ def test_the_server_builds_a_late_embedder_for_every_consumer() -> None:
         node.value
         for node in ast.walk(tree)
         if isinstance(node, ast.Assign)
-        and any(
-            isinstance(t, ast.Attribute) and t.attr == "colbert" for t in node.targets
-        )
+        and any(isinstance(t, ast.Attribute) and t.attr == "colbert" for t in node.targets)
     ]
     assert len(assigned) == 1, f"expected one `self.colbert = ...`, found {len(assigned)}"
     ternary = assigned[0]
@@ -358,9 +356,7 @@ async def test_the_probe_happens_once() -> None:
             calls["n"] += 1
             return await super().get_collection(name)
 
-    store = _store_over(
-        _Counting(DENSE_VECTOR, COLBERT_VECTOR), retrieval={"reranker": "colbert"}
-    )
+    store = _store_over(_Counting(DENSE_VECTOR, COLBERT_VECTOR), retrieval={"reranker": "colbert"})
     for _ in range(5):
         await store._colbert_ready()
     assert calls["n"] == 1

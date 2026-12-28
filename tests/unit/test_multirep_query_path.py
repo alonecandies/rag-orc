@@ -350,9 +350,9 @@ def test_the_server_actually_wraps_the_leg_it_routes_through() -> None:
     assignments = [
         line.strip() for line in build.splitlines() if line.strip().startswith("self.vector_leg")
     ]
-    assert assignments == ["self.vector_leg = parent_leg(self.hybrid, self.relational, settings=s)"], (
-        f"the server's vector leg is not the wrapped one: {assignments}"
-    )
+    assert assignments == [
+        "self.vector_leg = parent_leg(self.hybrid, self.relational, settings=s)"
+    ], f"the server's vector leg is not the wrapped one: {assignments}"
 
 
 # ---------------------------------------------------------------------------

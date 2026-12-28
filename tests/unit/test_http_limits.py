@@ -59,7 +59,9 @@ def test_an_undeclared_oversized_body_is_refused(
     app = _app(monkeypatch, RAGORC_SERVER__MAX_BODY_BYTES="4096")
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.request(
-            method, path, content=_chunked(2 * 1024 * 1024),
+            method,
+            path,
+            content=_chunked(2 * 1024 * 1024),
             headers={"Content-Type": "application/json"},
         )
 
@@ -73,12 +75,14 @@ def test_the_ceiling_holds_before_authentication(monkeypatch: pytest.MonkeyPatch
     from fastapi.testclient import TestClient
 
     app = _app(
-        monkeypatch, RAGORC_SERVER__MAX_BODY_BYTES="4096",
+        monkeypatch,
+        RAGORC_SERVER__MAX_BODY_BYTES="4096",
         RAGORC_SERVER__API_KEYS='["secret-key"]',
     )
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post(
-            "/query", content=_chunked(2 * 1024 * 1024),
+            "/query",
+            content=_chunked(2 * 1024 * 1024),
             headers={"Content-Type": "application/json"},
         )
 

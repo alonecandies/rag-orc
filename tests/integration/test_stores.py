@@ -536,6 +536,7 @@ async def test_by_id_chunk_reads_are_scoped_in_both_stores(settings: Settings) -
         await vector.close()
         await relational.close()
 
+
 @pytest.mark.integration
 async def test_correcting_a_document_drops_the_answers_built_from_it(
     settings: Settings,
@@ -608,6 +609,7 @@ class _StubEmbedder32:
         v = rng.normal(size=32).astype(np.float32)
         return (v / np.linalg.norm(v)).astype(np.float32)
 
+
 @pytest.mark.integration
 async def test_deleting_a_document_leaves_entities_another_one_still_mentions(
     settings: Settings,
@@ -646,9 +648,7 @@ async def test_deleting_a_document_leaves_entities_another_one_still_mentions(
         assert counts["entities"] >= 1
     finally:
         async with store.driver.session() as session:
-            await session.run(
-                f"MATCH (n:`{settings.neo4j.node_label}`) DETACH DELETE n"
-            )
+            await session.run(f"MATCH (n:`{settings.neo4j.node_label}`) DETACH DELETE n")
             await session.run("MATCH (c:Chunk) WHERE c.id STARTS WITH 'chunk-' DETACH DELETE c")
         await store.close()
 
@@ -801,8 +801,7 @@ async def test_a_join_keeps_every_column_and_every_decimal_digit(settings: Setti
                 f"CREATE TABLE {refunds} (id int, customer text, amount numeric(38,2))"
             )
             await conn.execute(
-                f"INSERT INTO {orders} VALUES (1,'acme',12.50),"
-                f"(2,'globex',1234567890123456789.99)"
+                f"INSERT INTO {orders} VALUES (1,'acme',12.50),(2,'globex',1234567890123456789.99)"
             )
             await conn.execute(
                 f"INSERT INTO {refunds} VALUES (1,'acme-refund',1.00),(2,'globex-refund',2.00)"

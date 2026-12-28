@@ -78,7 +78,12 @@ async def test_an_explicit_width_still_wins() -> None:
 
     leg = _Leg(Chunk(id="c1", content=_CHILD, document_id="d1"))
     await _retrieve_as_documents(
-        leg, "q", top_k=3, filters=None, tenant_id=None, settings=_settings(retrieval={"top_k": 25}),
+        leg,
+        "q",
+        top_k=3,
+        filters=None,
+        tenant_id=None,
+        settings=_settings(retrieval={"top_k": 25}),
         extra=None,
     )
     assert leg.asked == [3]
@@ -92,10 +97,17 @@ async def test_a_langchain_consumer_sees_the_source_not_the_derived_unit(key: st
     """The same swap `ContextPacker` performs before a prompt is rendered."""
     from ragorc.adapters.langchain import _retrieve_as_documents
 
-    child = Chunk(id="c1", content=_CHILD, document_id="d1", parent_id="p1", metadata={key: _PARENT})
+    child = Chunk(
+        id="c1", content=_CHILD, document_id="d1", parent_id="p1", metadata={key: _PARENT}
+    )
     docs = await _retrieve_as_documents(
-        _Leg(child), "revenue?", top_k=None, filters=None, tenant_id=None,
-        settings=_settings(retrieval={"parent_expansion": True}), extra=None,
+        _Leg(child),
+        "revenue?",
+        top_k=None,
+        filters=None,
+        tenant_id=None,
+        settings=_settings(retrieval={"parent_expansion": True}),
+        extra=None,
     )
 
     assert docs[0].page_content == _PARENT, f"the consumer was handed {docs[0].page_content!r}"
@@ -109,8 +121,13 @@ async def test_the_substitution_honours_the_same_flag() -> None:
         id="c1", content=_CHILD, document_id="d1", parent_id="p1", metadata={"parent_text": _PARENT}
     )
     docs = await _retrieve_as_documents(
-        _Leg(child), "revenue?", top_k=None, filters=None, tenant_id=None,
-        settings=_settings(retrieval={"parent_expansion": False}), extra=None,
+        _Leg(child),
+        "revenue?",
+        top_k=None,
+        filters=None,
+        tenant_id=None,
+        settings=_settings(retrieval={"parent_expansion": False}),
+        extra=None,
     )
     assert docs[0].page_content == _CHILD
 

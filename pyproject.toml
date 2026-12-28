@@ -121,7 +121,10 @@ dev = [
   "pytest-benchmark>=5.1",
   "hypothesis>=6.165,<7",
   "respx>=0.21",
-  "ruff>=0.7",
+  # CI gates on byte-exact formatter output, and a ruff minor may change the
+  # stable style, so the cap is the next minor. Raise it and reformat in the
+  # same commit.
+  "ruff>=0.16.3,<0.17",
   "mypy>=1.13",
   "types-cachetools",
 ]

@@ -106,9 +106,7 @@ async def test_the_capability_check_and_the_resolver_agree() -> None:
             dense_embedder=rag.dense_embedder,
             late_embedder=rag.late_embedder,
         )
-        strategy = await resolve_strategy(
-            ChunkingStrategy.AUTO, pipeline._late_chunker(), settings
-        )
+        strategy = await resolve_strategy(ChunkingStrategy.AUTO, pipeline._late_chunker(), settings)
         capable = supports_late_chunking(settings)
         assert capable == (strategy is ChunkingStrategy.LATE), (
             f"colbert={colbert}: supports_late_chunking()={capable} "

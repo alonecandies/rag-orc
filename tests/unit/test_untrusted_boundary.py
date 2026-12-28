@@ -124,9 +124,7 @@ def test_no_prompt_consumer_reads_chunk_content_unfenced(path: pathlib.Path) -> 
     offenders: list[str] = []
 
     def reads_content(node: ast.AST) -> bool:
-        return any(
-            isinstance(n, ast.Attribute) and n.attr == "content" for n in ast.walk(node)
-        )
+        return any(isinstance(n, ast.Attribute) and n.attr == "content" for n in ast.walk(node))
 
     for node in ast.walk(tree):
         # shape one: a join built from chunk bodies
@@ -149,8 +147,16 @@ def test_no_prompt_consumer_reads_chunk_content_unfenced(path: pathlib.Path) -> 
             and node.func.attr == "render"
         ):
             for keyword in node.keywords:
-                if keyword.arg in {"document", "documents", "context", "passages", "text",
-                                   "evidence", "retrieved", "chunks"} and reads_content(keyword):
+                if keyword.arg in {
+                    "document",
+                    "documents",
+                    "context",
+                    "passages",
+                    "text",
+                    "evidence",
+                    "retrieved",
+                    "chunks",
+                } and reads_content(keyword):
                     rendered = ast.unparse(keyword.value)
                     if "render_untrusted" not in rendered:
                         offenders.append(f"render({keyword.arg}=): {rendered[:100]}")

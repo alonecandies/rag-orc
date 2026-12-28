@@ -720,10 +720,7 @@ class CorrectiveRAG:
             # was guarding is the last thing still inside it.
             budget = max(_REWRITE_PREVIEW_TOKENS // max(len(irrelevant), 1), 1)
             preview = render_untrusted_passages(
-                [
-                    truncate_to_tokens(g.scored.chunk.content, budget)
-                    for g in irrelevant
-                ]
+                [truncate_to_tokens(g.scored.chunk.content, budget) for g in irrelevant]
             )
         else:
             preview = "(retrieval returned nothing)"

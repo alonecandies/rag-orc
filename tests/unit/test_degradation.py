@@ -94,6 +94,7 @@ async def test_a_total_outage_is_recorded_as_a_breaker_failure() -> None:
 async def test_a_partial_result_is_still_a_success() -> None:
     """One leg down and chunks returned is degradation, not an outage — tripping
     the breaker on it would take out a store that is answering."""
+
     class _Partial(_GracefullyDead):
         async def retrieve_detailed(self, query: Query, **kw: Any) -> RetrievalResult:
             result = RetrievalResult()
@@ -134,7 +135,7 @@ async def test_the_breaker_eventually_stops_paying_the_deadline() -> None:
 # The router's fallback
 # ---------------------------------------------------------------------------
 async def test_a_failed_route_queries_everything() -> None:
-    """"Query everything" is what the fan-out does for *no* route. A route that is
+    """ "Query everything" is what the fan-out does for *no* route. A route that is
     present and names no store is the opposite branch."""
     from ragorc.server.app import _LinearEngine
 
@@ -216,6 +217,7 @@ async def test_a_healthy_store_that_matched_nothing_is_not_an_outage() -> None:
     is worse than the outage it was added to detect. "Every leg attempted failed"
     is the actual question.
     """
+
     class _OneLegDownRestEmpty(_GracefullyDead):
         async def retrieve_detailed(self, query: Query, **kw: Any) -> RetrievalResult:
             self.calls += 1
@@ -237,6 +239,7 @@ async def test_a_healthy_store_that_matched_nothing_is_not_an_outage() -> None:
 async def test_a_retriever_that_reports_no_timings_is_not_judged() -> None:
     """Unknown is not an outage. A breaker that does not open leaves the status
     quo; one that opens wrongly removes a working store."""
+
     class _NoTimings(_GracefullyDead):
         async def retrieve_detailed(self, query: Query, **kw: Any) -> RetrievalResult:
             self.calls += 1

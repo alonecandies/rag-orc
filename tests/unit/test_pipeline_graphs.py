@@ -790,7 +790,9 @@ async def test_a_rewrite_drops_everything_derived_from_the_failed_question() -> 
         metadata={"hyde_documents": ["stale document"], "hyde": True, "keep_me": 1},
     )
 
-    rewritten = PipelineNodes._respell(original, "how do I rotate the signing secret?", reason="rewrite")
+    rewritten = PipelineNodes._respell(
+        original, "how do I rotate the signing secret?", reason="rewrite"
+    )
 
     assert rewritten.variants == (), f"stale variants survived: {rewritten.variants}"
     assert not rewritten.metadata.get("hyde_documents"), "a stale hypothetical survived"
@@ -819,8 +821,9 @@ async def test_graphrag_pays_for_no_variants_it_cannot_read() -> None:
                 Usage(model="stub", calls=1),
             )
 
-    settings = Settings(llm={"api_key": "k"}, cache={"enabled": False},
-                        embedding={"dense_dimension": 32})
+    settings = Settings(
+        llm={"api_key": "k"}, cache={"enabled": False}, embedding={"dense_dimension": 32}
+    )
     from ragorc.generate.answer import AnswerGenerator
     from tests.fakes import StubLLM
 

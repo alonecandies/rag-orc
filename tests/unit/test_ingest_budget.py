@@ -222,9 +222,10 @@ async def test_an_ordinary_model_failure_still_degrades(stage: str) -> None:
         units, usage = await PropositionIndexer(llm, settings=settings)._decompose(_source())
 
     assert units, "the chunk was dropped from the corpus entirely"
-    assert units[0].metadata.get("summary_skipped") == "llm_error" or units[0].metadata.get(
-        "dense_x_skipped"
-    ) == "llm_error", units[0].metadata
+    assert (
+        units[0].metadata.get("summary_skipped") == "llm_error"
+        or units[0].metadata.get("dense_x_skipped") == "llm_error"
+    ), units[0].metadata
     assert usage.calls == 0
 
 

@@ -341,9 +341,7 @@ async def test_a_refused_cross_tenant_delete_does_not_read_as_success() -> None:
 
 
 async def test_deleting_an_unknown_id_is_reported_as_finding_nothing() -> None:
-    pipeline, _store = await _pipeline(
-        graph=FakeGraphDeleter(), chunks=[_chunk("c1", "policy")]
-    )
+    pipeline, _store = await _pipeline(graph=FakeGraphDeleter(), chunks=[_chunk("c1", "policy")])
 
     report = await pipeline.delete(["never-existed"])
 
@@ -366,9 +364,7 @@ async def test_a_real_delete_reports_both_numbers_equal() -> None:
 async def test_a_partial_match_is_neither_success_nor_failure() -> None:
     """One good id and one typo. `complete` is true — every store answered — and
     `deleted` is false, because the caller did not get what they asked for."""
-    pipeline, _store = await _pipeline(
-        graph=FakeGraphDeleter(), chunks=[_chunk("c1", "policy")]
-    )
+    pipeline, _store = await _pipeline(graph=FakeGraphDeleter(), chunks=[_chunk("c1", "policy")])
 
     report = await pipeline.delete(["policy", "typo"])
 
@@ -379,9 +375,7 @@ async def test_a_partial_match_is_neither_success_nor_failure() -> None:
 async def test_complete_and_deleted_answer_different_questions() -> None:
     """A store failing must not be confused with an id not existing, and vice
     versa — the two states need different remedies (retry, versus check the id)."""
-    pipeline, _store = await _pipeline(
-        graph=_BrokenGraph(), chunks=[_chunk("c1", "policy")]
-    )
+    pipeline, _store = await _pipeline(graph=_BrokenGraph(), chunks=[_chunk("c1", "policy")])
 
     report = await pipeline.delete(["policy"])
 
@@ -398,9 +392,7 @@ async def test_documents_lists_what_is_indexed() -> None:
     needs a working LLM, and `inspect` reports counts rather than ids — so a
     deployment out of model credit could not discover what it had indexed."""
     pipeline, store = await _pipeline()
-    await store.upsert(
-        [_chunk("c1", "policy"), _chunk("c2", "policy"), _chunk("c3", "faq")]
-    )
+    await store.upsert([_chunk("c1", "policy"), _chunk("c2", "policy"), _chunk("c3", "faq")])
 
     rows = await pipeline.documents()
 
@@ -411,9 +403,7 @@ async def test_documents_is_scoped_to_the_tenant() -> None:
     """A list of what is indexed is a list of what exists — the enumeration the
     400-not-403 choice elsewhere exists to avoid leaking."""
     pipeline, store = await _pipeline(settings=_settings(isolation=True))
-    await store.upsert(
-        [_chunk("c1", "acme-doc", "acme"), _chunk("c2", "globex-doc", "globex")]
-    )
+    await store.upsert([_chunk("c1", "acme-doc", "acme"), _chunk("c2", "globex-doc", "globex")])
 
     rows = await pipeline.documents(tenant_id="globex")
 

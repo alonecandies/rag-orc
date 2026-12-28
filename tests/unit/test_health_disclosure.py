@@ -199,11 +199,7 @@ def test_no_unauthenticated_response_names_a_backing_host(
         if isinstance(node, str):
             return [node]
         if isinstance(node, dict):
-            return [
-                text
-                for key, value in node.items()
-                for text in (str(key), *strings(value))
-            ]
+            return [text for key, value in node.items() for text in (str(key), *strings(value))]
         if isinstance(node, list):
             return [text for item in node for text in strings(item)]
         return []

@@ -65,9 +65,7 @@ async def test_a_bypass_still_names_what_needs_purging(
     pipeline = _pipeline(indexing={"skip_unchanged": skip_unchanged})
     documents = _docs("a", "b", "c")
 
-    todo, changed = await pipeline._select_changed(
-        documents, IngestReport(), force=force
-    )
+    todo, changed = await pipeline._select_changed(documents, IngestReport(), force=force)
 
     assert [d.id for d in todo] == ["a", "b", "c"]
     assert changed == {"a", "b", "c"}, f"{label}: the purge would skip {set('abc') - changed}"
@@ -174,10 +172,22 @@ def test_the_did_it_land_check_survives_both_interfaces() -> None:
 
         def summary(self) -> dict[str, Any]:
             return {
-                "documents_in": 10, "indexed": 10, "skipped": 0, "rejected": 0,
-                "duplicate": 0, "failed": 0, "chunks": 20, "vectors": 40,
-                "strategy": "early", "skip_rate": 0.0, "cost_usd": 0.0, "llm_calls": 0,
-                "total_ms": 1.0, "timings_ms": {}, "empty": 3, "points_in_store": 12,
+                "documents_in": 10,
+                "indexed": 10,
+                "skipped": 0,
+                "rejected": 0,
+                "duplicate": 0,
+                "failed": 0,
+                "chunks": 20,
+                "vectors": 40,
+                "strategy": "early",
+                "skip_rate": 0.0,
+                "cost_usd": 0.0,
+                "llm_calls": 0,
+                "total_ms": 1.0,
+                "timings_ms": {},
+                "empty": 3,
+                "points_in_store": 12,
             }
 
     response = IngestResponse.from_report(_Report(), request_id="r")

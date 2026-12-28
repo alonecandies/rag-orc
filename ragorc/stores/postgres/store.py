@@ -353,9 +353,7 @@ class PostgresStore:
                 )
                 await cur.execute(statement, list(params) if params else None)
                 rows = await cur.fetchmany(cap)
-                names = _disambiguate(
-                    [column.name for column in (cur.description or ())]
-                )
+                names = _disambiguate([column.name for column in (cur.description or ())])
 
         out = [dict(zip(names, (_json_safe(v) for v in row), strict=True)) for row in rows]
         log.info("pg_readonly_query", rows=len(out), readonly_role=use_readonly_pool)

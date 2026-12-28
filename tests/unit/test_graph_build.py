@@ -71,8 +71,12 @@ async def test_two_places_that_differ_only_by_an_article_stay_apart() -> None:
             description="A coastal city in Bahia, Brazil.",
             source_chunk_ids=("c2",),
         ),
-        Entity(name="Bahia", type="LOCATION", description="A Brazilian state.",
-               source_chunk_ids=("c2",)),
+        Entity(
+            name="Bahia",
+            type="LOCATION",
+            description="A Brazilian state.",
+            source_chunk_ids=("c2",),
+        ),
     ]
     relations = [Relation("Salvador", "Bahia", "CAPITAL_OF", weight=1.0)]
 
@@ -89,10 +93,15 @@ async def test_the_merge_the_normalizer_exists_for_still_happens() -> None:
     """The behaviour that must survive the narrowing: legal suffixes and an
     English article are still what let two spellings of one company meet."""
     entities = [
-        Entity(name="The Acme Corporation, Inc.", type="ORG", description="A widget maker.",
-               source_chunk_ids=("c1",)),
-        Entity(name="ACME Corp", type="ORG", description="Makes widgets.",
-               source_chunk_ids=("c2",)),
+        Entity(
+            name="The Acme Corporation, Inc.",
+            type="ORG",
+            description="A widget maker.",
+            source_chunk_ids=("c1",),
+        ),
+        Entity(
+            name="ACME Corp", type="ORG", description="Makes widgets.", source_chunk_ids=("c2",)
+        ),
     ]
 
     report = await EntityResolver(None, _settings()).resolve(entities, [])
@@ -126,10 +135,10 @@ async def test_a_resolver_without_an_embedder_skips_stage_three_silently() -> No
     """Why the above matters: the omission produces no error and no warning, just
     a report whose embedding counters are all zero."""
     entities = [
-        Entity(name="Facebook", type="ORG", description="A social network.",
-               source_chunk_ids=("c1",)),
-        Entity(name="FB", type="ORG", description="A social network.",
-               source_chunk_ids=("c2",)),
+        Entity(
+            name="Facebook", type="ORG", description="A social network.", source_chunk_ids=("c1",)
+        ),
+        Entity(name="FB", type="ORG", description="A social network.", source_chunk_ids=("c2",)),
     ]
 
     report = await EntityResolver(None, _settings()).resolve(entities, [])

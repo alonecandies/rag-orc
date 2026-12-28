@@ -296,6 +296,7 @@ def build(
     graph: StateGraph[Any, Any, Any, Any] = StateGraph(RAGState)
 
     graph.add_node("validate", nodes.validate)
+
     async def translate(state: RAGState) -> dict[str, Any]:
         """Translate, but keep no variants.
 

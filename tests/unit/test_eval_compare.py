@@ -102,8 +102,14 @@ def test_compare_runs_completes_on_a_document_labelled_dataset() -> None:
 def test_a_report_with_no_document_labels_is_unaffected() -> None:
     """A chunk-labelled dataset never advertised `doc_*` and must keep working."""
     report = RunReport(
-        name="n", dataset="d", results=[], retrieval=None, document_retrieval=None,
-        answer_scores={}, scored_ids=("a",), ks=(10,),
+        name="n",
+        dataset="d",
+        results=[],
+        retrieval=None,
+        document_retrieval=None,
+        answer_scores={},
+        scored_ids=("a",),
+        ks=(10,),
     )
 
     assert not [n for n in report.series_names() if n.startswith("doc_")]
