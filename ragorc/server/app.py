@@ -126,6 +126,7 @@ from ragorc.core.settings import Settings, get_settings
 from ragorc.core.telemetry import (
     CostLedger,
     configure_logging,
+    current_ledger,
     new_request_context,
     redact_identifiers,
     timed,
@@ -1049,10 +1050,12 @@ class RagService:
                 pipeline=pipeline,
                 warnings=[*warnings, *notes],
             )
-            response.metadata["cost"] = ledger.report()
+            response.metadata.setdefault("cost", ledger.report())
             response.metadata.setdefault("orchestrator", "graph" if self.orchestrated else "linear")
 
             await self._cache_set(query, response, answer=answer, pipeline=request.pipeline)
+            # Both lines have what was spent on this ledger. `RAGPipeline` opens one of
+            # its own and writes the same two lines: a sum must not count its cost twice.
             self.audit.answered(
                 tenant_id=query.tenant_id,
                 cost_usd=ledger.total.cost_usd,
@@ -1112,6 +1115,9 @@ class RagService:
 
             emitted = 0
             async for delta in each_acting_as(principal, self._deltas(request, query)):
+                # `RAGPipeline` opens a ledger of its own inside this one, and a
+                # generator runs in the context of its reader.
+                ledger = current_ledger() or ledger
                 emitted += 1
                 yield "token", delta
 

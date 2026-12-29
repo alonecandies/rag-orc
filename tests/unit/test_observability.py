@@ -20,9 +20,19 @@ from __future__ import annotations
 import ast
 import inspect
 import textwrap
+from pathlib import Path
 from typing import Any
 
+import orjson
 import pytest
+
+from ragorc.core.models import Answer, Chunk, Query, RetrievalResult, ScoredChunk
+from ragorc.core.settings import Settings
+from ragorc.generate.answer import AnswerGenerator
+from ragorc.pipeline.builder import RAGPipeline
+from ragorc.server.app import RagService
+from ragorc.server.schemas import PipelineName, QueryRequest
+from tests.fakes import BilledLLM, FakeVectorStore
 
 
 # ---------------------------------------------------------------------------
@@ -164,3 +174,88 @@ def test_every_wiring_honours_trace_enabled() -> None:
             assert "trace" in names, (
                 f"{path.name}:{node.lineno} opens a context without honouring trace_enabled"
             )
+
+
+# ---------------------------------------------------------------------------
+# The bill over HTTP
+# ---------------------------------------------------------------------------
+class _Corpus:
+    name = "corpus"
+
+    async def retrieve_detailed(self, query: Query, **kw: Any) -> RetrievalResult:
+        chunk = Chunk(id="c1", content="refunds take 30 days", document_id="policy")
+        return RetrievalResult(chunks=[ScoredChunk(chunk=chunk, score=1.0)])
+
+
+class _Graph:
+    """An operator's own, which spends on the bill it finds open."""
+
+    def __init__(self, llm: BilledLLM) -> None:
+        self.llm = llm
+
+    async def query(self, question: str) -> Answer:
+        text, _usage = await self.llm.complete(question, stage="answer")
+        return Answer(text=text)
+
+
+@pytest.fixture
+def service(tmp_path: Path) -> RagService:
+    settings = Settings(
+        llm={"api_key": "k"},
+        cache={"enabled": False},
+        security={
+            "enforce_tenant_isolation": False,
+            "audit_log_path": str(tmp_path / "audit.jsonl"),
+        },
+    )
+    llm = BilledLLM(cost_per_call=0.01)
+    service = RagService(settings)
+    service.orchestrated = True
+    service.engine = RAGPipeline(
+        settings=settings,
+        llm=llm,
+        vector_store=FakeVectorStore(),
+        retriever=_Corpus(),
+        generator=AnswerGenerator(llm, settings),
+    )
+    return service
+
+
+REQUEST = QueryRequest(question="how long do refunds take?", pipeline=PipelineName.NAIVE)
+
+
+def _audited_costs(service: RagService) -> list[float]:
+    path = service.settings.security.audit_log_path
+    assert path is not None
+    lines = map(orjson.loads, Path(path).read_text().splitlines())
+    return [line["cost_usd"] for line in lines if line["action"] == "answer"]
+
+
+async def test_the_service_reports_what_the_pipeline_spent(service: RagService) -> None:
+    """The pipeline opens its own ledger inside the one of the service. That one stays
+    empty, and every answer was reported as free. Both write an audit line, and only one
+    of them may have the cost, or a sum over the log counts it twice."""
+    response = await service.query(REQUEST)
+
+    spent = response.usage.cost_usd
+    assert spent > 0
+    assert response.metadata["cost"]["total_cost_usd"] == spent
+    assert response.metadata["cost"]["calls"] == response.usage.calls
+    assert sum(_audited_costs(service)) == spent
+
+
+async def test_a_stream_ends_with_what_it_cost(service: RagService) -> None:
+    events = [event async for event in service.stream(REQUEST)]
+
+    done = orjson.loads(dict(events)["done"])
+    assert done["cost"]["total_cost_usd"] > 0
+    assert _audited_costs(service) == [done["cost"]["total_cost_usd"]]
+
+
+async def test_a_graph_without_a_ledger_of_its_own_is_billed_too(service: RagService) -> None:
+    service.engine = _Graph(BilledLLM(cost_per_call=0.01))
+
+    response = await service.query(REQUEST)
+
+    assert response.metadata["cost"]["total_cost_usd"] == 0.01
+    assert _audited_costs(service) == [0.01]

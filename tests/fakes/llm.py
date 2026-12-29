@@ -9,6 +9,7 @@ from typing import Any, Literal, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from ragorc.core.models import Usage
+from ragorc.core.telemetry import current_ledger
 
 
 class StubLLM:
@@ -112,6 +113,17 @@ class StubLLM:
         return [
             await self.structured(p, schema, system=system, model=model, **kwargs) for p in prompts
         ]
+
+
+class BilledLLM(StubLLM):
+    """Writes every call to the ledger, as the real client does."""
+
+    def _record(self, kind: str, **kwargs: Any) -> Usage:
+        usage = super()._record(kind, **kwargs)
+        ledger = current_ledger()
+        if ledger is not None:
+            ledger.record(usage, stage=kwargs.get("stage", "unknown"))
+        return usage
 
 
 class ScriptedLLM(StubLLM):

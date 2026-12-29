@@ -23,7 +23,7 @@ from tests.fakes.embedder import (
     StubReranker,
     StubSparseEmbedder,
 )
-from tests.fakes.llm import ScriptedLLM, StubLLM
+from tests.fakes.llm import BilledLLM, ScriptedLLM, StubLLM
 from tests.fakes.stores import (
     FakeCache,
     FakeDocumentStore,
@@ -33,6 +33,7 @@ from tests.fakes.stores import (
 )
 
 __all__ = [
+    "BilledLLM",
     "FakeCache",
     "FakeDocumentStore",
     "FakeGraphStore",

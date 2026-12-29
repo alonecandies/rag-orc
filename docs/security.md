@@ -367,6 +367,8 @@ nature, and a 120-second cap would abort them mid-run.
   it is forced off by `Settings.model_post_init` and cannot be enabled.
 - The audit log records decisions, not content: generated statements, guard
   verdicts, injection signals, PII actions, cost.
+- With the default engine an answer of `POST /query` has two `answer` lines. The
+  pipeline's has the cost, the service's says $0.
 
 ## Hardening checklist for production
 
