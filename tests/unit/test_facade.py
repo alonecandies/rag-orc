@@ -320,8 +320,9 @@ async def test_builder_gives_local_graph_search_a_query_embedder(
 # ---------------------------------------------------------------------------
 # Caller-supplied filters have to survive the trip to retrieval
 # ---------------------------------------------------------------------------
+@pytest.mark.parametrize("stream", [False, True])
 async def test_caller_filters_reach_the_query_the_retrievers_see(
-    settings: Settings,
+    settings: Settings, stream: bool
 ) -> None:
     """`_engine_kwargs` supplied `filters`; `RAGPipeline.query` declared no such
     parameter; `_accepted` drops every kwarg the target does not declare. So on
@@ -355,7 +356,7 @@ async def test_caller_filters_reach_the_query_the_retrievers_see(
         settings=settings, llm=llm, retriever=Recording(), generator=AnswerGenerator(llm, settings)
     )
 
-    await pipeline.query("what is the refund window?", filters={"dept": "legal"})
+    await pipeline.query("what is the refund window?", filters={"dept": "legal"}, stream=stream)
 
     assert seen, "the retriever was never reached"
     assert seen[0] is not None and seen[0].get("dept") == "legal", (

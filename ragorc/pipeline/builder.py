@@ -1489,7 +1489,7 @@ class RAGPipeline:
         self._ensure_open()
         if stream:
             return await self._collect_stream(
-                question, tenant_id=tenant_id, top_k=top_k, pipeline=pipeline
+                question, tenant_id=tenant_id, top_k=top_k, filters=filters, pipeline=pipeline
             )
 
         tenant = self._scoped_tenant(tenant_id)
@@ -1691,12 +1691,18 @@ class RAGPipeline:
         return cast("RAGState", final), nodes
 
     async def _collect_stream(
-        self, question: str, *, tenant_id: str | None, top_k: int | None, pipeline: str
+        self,
+        question: str,
+        *,
+        tenant_id: str | None,
+        top_k: int | None,
+        filters: dict[str, Any] | None,
+        pipeline: str,
     ) -> Answer:
         parts = [
             delta
             async for delta in self.stream(
-                question, tenant_id=tenant_id, top_k=top_k, pipeline=pipeline
+                question, tenant_id=tenant_id, top_k=top_k, filters=filters, pipeline=pipeline
             )
         ]
         text = "".join(parts).strip()
