@@ -11,7 +11,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ragorc.core.concurrency import (
     CircuitBreaker,
@@ -33,7 +33,13 @@ from ragorc.core.models import (
     dedupe_scored,
 )
 from ragorc.core.registry import available, register, resolve
-from ragorc.core.settings import Settings
+from ragorc.core.settings import (
+    CacheSettings,
+    LLMSettings,
+    PostgresSettings,
+    ServerSettings,
+    Settings,
+)
 from ragorc.core.telemetry import (
     CostLedger,
     _redact_secrets,
@@ -489,8 +495,6 @@ def test_no_text_offers_a_stored_answer_for_a_similar_question() -> None:
     "over $500?" vs "under $500?" is 0.9924, so the threshold that let the first in let
     the second in as well. It is gone, and a text that still tells somebody to tune it
     is wrong."""
-    from ragorc.core.settings import CacheSettings
-
     assert "semantic_threshold" not in CacheSettings.model_fields
     for page in ("adr/0007-cache-tiers.md", "architecture.md", "cost.md", "modules/cache.md"):
         text = (DOCS / page).read_text().lower()
@@ -541,6 +545,37 @@ def test_late_chunking_docs_do_not_call_it_the_default() -> None:
 # Redaction: the credential quoted inside somebody else's prose
 # ---------------------------------------------------------------------------
 KEY = "made-up-key-0123456789"
+
+
+def test_the_settings_do_not_print_a_credential() -> None:
+    """A crash reporter sends the ``repr`` of every local variable."""
+    settings = Settings(
+        server={"api_keys": [KEY], "api_key_tenants": {KEY: "acme"}},
+        cache={"redis_url": f"redis://:{KEY}@cache:6379/0"},
+    )
+    for shown in (repr(settings), str(settings.model_dump()), settings.model_dump_json()):
+        assert KEY not in shown
+
+
+@pytest.mark.parametrize(
+    ("section", "values"),
+    [
+        (LLMSettings, {"api_key": [KEY]}),
+        (PostgresSettings, {"dsn": [KEY]}),
+        (CacheSettings, {"redis_url": [KEY]}),
+        (ServerSettings, {"api_keys": KEY}),
+        (ServerSettings, {"api_key_tenants": {KEY: "acme"}}),
+        (ServerSettings, {"api_keys": [KEY], "api_key_tenants": {KEY: ""}}),
+    ],
+)
+def test_a_section_on_its_own_does_not_quote_a_credential_either(
+    section: type[BaseModel], values: dict[str, Any]
+) -> None:
+    """``Settings(server=ServerSettings(...))`` fails before the root is there to
+    forbid it."""
+    with pytest.raises(ValidationError) as refused:
+        section(**values)
+    assert KEY[:8] not in str(refused.value)
 
 
 @pytest.mark.parametrize(

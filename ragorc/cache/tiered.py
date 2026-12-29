@@ -89,7 +89,9 @@ def build_cache(settings: CacheSettings | None = None) -> Cache:
 
             tiers.append(
                 RedisCache(
-                    settings.redis_url, prefix=settings.redis_prefix, ttl_s=settings.redis_ttl_s
+                    settings.redis_url.get_secret_value(),
+                    prefix=settings.redis_prefix,
+                    ttl_s=settings.redis_ttl_s,
                 )
             )
         except ImportError:

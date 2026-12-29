@@ -2398,7 +2398,9 @@ def create_app(settings: Settings | None = None) -> Any:
         if not candidate:
             return False
         return any(
-            hmac.compare_digest(candidate, k.encode()) for k in resolved.server.api_keys if k
+            hmac.compare_digest(candidate, k.get_secret_value().encode())
+            for k in resolved.server.api_keys
+            if k
         )
 
     async def guard(
@@ -3054,7 +3056,7 @@ def _api_key_dependency(settings: Settings, http_exception: Any, status: Any) ->
     in the audit log and in the rate-limiter's bucket names, and a credential in
     either is a credential in a backup.
     """
-    keys = tuple(k.encode() for k in settings.server.api_keys if k)
+    keys = tuple(k.get_secret_value().encode() for k in settings.server.api_keys if k)
 
     async def require_api_key(request: Request) -> str:
         if not keys:

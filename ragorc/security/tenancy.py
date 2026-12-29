@@ -79,7 +79,9 @@ def tenant_bindings(settings: Settings | None = None) -> dict[str, str]:
     """
     s = settings or get_settings()
     return {
-        principal_for_key(key): tenant for key, tenant in s.server.api_key_tenants.items() if key
+        principal_for_key(key.get_secret_value()): tenant
+        for key, tenant in s.server.api_key_tenants.items()
+        if key
     }
 
 

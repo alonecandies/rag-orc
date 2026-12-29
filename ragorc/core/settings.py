@@ -20,6 +20,7 @@ from typing import Any, Literal
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     SecretStr,
     ValidationError,
@@ -51,7 +52,12 @@ __all__ = [
 ]
 
 
-class LLMSettings(BaseModel):
+class _Section(BaseModel):
+    # The value that an error would quote can be a key or a password.
+    model_config = ConfigDict(hide_input_in_errors=True)
+
+
+class LLMSettings(_Section):
     """OpenRouter. Also works against any OpenAI-compatible endpoint.
 
     The three model slots implement a **cost cascade** (ADR-0005). A single RAG
@@ -130,7 +136,7 @@ class LLMSettings(BaseModel):
     static system prompts then cost ~10% on repeat calls."""
 
 
-class EmbeddingSettings(BaseModel):
+class EmbeddingSettings(_Section):
     """Vectors. OpenRouter has no embeddings endpoint, so this is a separate
     provider; FastEmbed (ONNX, local, free) is the default (ADR-0004)."""
 
@@ -186,7 +192,7 @@ class EmbeddingSettings(BaseModel):
     api_key: SecretStr = SecretStr("")
 
 
-class QdrantSettings(BaseModel):
+class QdrantSettings(_Section):
     url: str = "http://localhost:6333"
     api_key: SecretStr = SecretStr("")
     collection: str = "ragorc"
@@ -246,13 +252,13 @@ class QdrantSettings(BaseModel):
     instead of a filtered scan."""
 
 
-class PostgresSettings(BaseModel):
+class PostgresSettings(_Section):
     dsn: SecretStr = SecretStr("postgresql://ragorc:ragorc@localhost:5432/ragorc")
     """Connection string for the primary role.
 
-    ``SecretStr`` because it carries a password inline, which is the one place in
-    this settings tree where a credential hides inside a field that does not look
-    like one. ``llm.api_key`` and ``neo4j.password`` were secrets and this was a
+    ``SecretStr`` because it carries a password inline, so a credential hides in a
+    field that does not look like one. ``cache.redis_url`` is another.
+    ``llm.api_key`` and ``neo4j.password`` were secrets and this was a
     plain ``str``, so ``repr(settings)``, ``model_dump()`` and
     ``model_dump_json()`` masked those two and printed this one in full — into a
     debugger, a crash reporter, or any handler that serializes its configuration.
@@ -298,7 +304,7 @@ class PostgresSettings(BaseModel):
     max_sql_rows: int = 200
 
 
-class Neo4jSettings(BaseModel):
+class Neo4jSettings(_Section):
     uri: str = "bolt://localhost:7687"
     user: str = "neo4j"
     password: SecretStr = SecretStr("ragorcpass")
@@ -323,14 +329,14 @@ class Neo4jSettings(BaseModel):
     search in the graph itself rather than in Qdrant."""
 
 
-class CacheSettings(BaseModel):
+class CacheSettings(_Section):
     """Three tiers, checked cheapest-first (ADR-0007)."""
 
     enabled: bool = True
     memory_max_items: int = 20_000
     memory_ttl_s: float = 900.0
 
-    redis_url: str = ""
+    redis_url: SecretStr = SecretStr("")
     """Empty disables the shared tier. Set it whenever more than one process
     serves traffic, otherwise each worker warms its own cache."""
     redis_ttl_s: float = 86_400.0
@@ -353,7 +359,7 @@ class CacheSettings(BaseModel):
     cache_schema: bool = True
 
 
-class SecuritySettings(BaseModel):
+class SecuritySettings(_Section):
     """Defaults are restrictive. A Text-to-SQL feature is a remote code
     execution primitive unless it is fenced in."""
 
@@ -538,7 +544,7 @@ class SecuritySettings(BaseModel):
     redact_secrets_in_logs: bool = True
 
 
-class IndexingSettings(BaseModel):
+class IndexingSettings(_Section):
     chunking_strategy: ChunkingStrategy = ChunkingStrategy.AUTO
     """AUTO resolves to LATE when the embedder exposes token vectors, else
     CONTEXTUAL if enabled, else EARLY (ADR-0002)."""
@@ -625,7 +631,7 @@ class IndexingSettings(BaseModel):
     dedupe_chunks: bool = True
 
 
-class GraphSettings(BaseModel):
+class GraphSettings(_Section):
     """GraphRAG. Off by default: graph construction costs one LLM call per
     chunk, so it is opt-in per corpus."""
 
@@ -679,7 +685,7 @@ class GraphSettings(BaseModel):
     stop early if so — most questions need one hop, not three."""
 
 
-class RetrievalSettings(BaseModel):
+class RetrievalSettings(_Section):
     top_k: int = 10
     """What the generator sees."""
     fetch_k: int = 50
@@ -754,7 +760,7 @@ class RetrievalSettings(BaseModel):
     max_concurrent_retrievers: int = 8
 
 
-class GenerationSettings(BaseModel):
+class GenerationSettings(_Section):
     prompt_name: str = "answer_default"
     """Must name a prompt registered in ``ragorc.llm.prompts``; validated at
     startup rather than discovered as a KeyError on the first request."""
@@ -801,7 +807,7 @@ _COLBERT_RERANKER_NAMES: frozenset[str] = frozenset({"colbert", "late_interactio
 Shared so a name added there cannot become a name this predicate does not know."""
 
 
-class CostSettings(BaseModel):
+class CostSettings(_Section):
     track_costs: bool = True
     max_cost_per_query_usd: float | None = 0.50
     """Hard ceiling. Exceeding it raises ``BudgetExceeded`` rather than
@@ -848,7 +854,7 @@ class CostSettings(BaseModel):
     cost accounting stays correct as prices change."""
 
 
-class ObservabilitySettings(BaseModel):
+class ObservabilitySettings(_Section):
     log_level: str = "INFO"
     log_json: bool = True
     trace_enabled: bool = True
@@ -857,14 +863,14 @@ class ObservabilitySettings(BaseModel):
     slow_query_ms: float = 5000.0
 
 
-class ServerSettings(BaseModel):
+class ServerSettings(_Section):
     host: str = "0.0.0.0"  # noqa: S104 - containers need to bind all interfaces
     port: int = 8000
     workers: int = 1
     cors_origins: list[str] = Field(default_factory=lambda: ["*"])
-    api_keys: list[str] = Field(default_factory=list)
+    api_keys: list[SecretStr] = Field(default_factory=list)
     """Empty = open. Set at least one before exposing the service."""
-    api_key_tenants: dict[str, str] = Field(default_factory=dict)
+    api_key_tenants: dict[SecretStr, str] = Field(default_factory=dict)
     """Bind an API key to the one tenant it may read: ``{key: tenant_id}``.
 
     Without a binding, ``security.enforce_tenant_isolation`` only enforces that a
@@ -892,7 +898,7 @@ class ServerSettings(BaseModel):
 
     @field_validator("api_key_tenants")
     @classmethod
-    def _no_key_has_an_empty_tenant(cls, value: dict[str, str]) -> dict[str, str]:
+    def _no_key_has_an_empty_tenant(cls, value: dict[SecretStr, str]) -> dict[SecretStr, str]:
         if not all(tenant.strip() for tenant in value.values()):
             raise ValueError("an empty tenant is no filter, so its key could read every tenant")
         return value
@@ -906,7 +912,7 @@ class ServerSettings(BaseModel):
         in use is unbound — so it is rejected at load rather than at the first
         cross-tenant read.
         """
-        unknown = sorted(set(self.api_key_tenants) - set(self.api_keys))
+        unknown = set(self.api_key_tenants) - set(self.api_keys)
         if unknown:
             raise ValueError(
                 f"server.api_key_tenants binds {len(unknown)} key(s) that are not in "
@@ -929,8 +935,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
-        # The value that an error would quote can be a key or a password.
-        hide_input_in_errors=True,
+        hide_input_in_errors=True,  # as in every _Section
     )
 
     app_name: str = "ragorc"
