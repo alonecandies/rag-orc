@@ -137,8 +137,8 @@ all = [
 ragorc = "ragorc.cli:app"
 
 [project.urls]
-Documentation = "https://github.com/your-org/rag-orc/tree/main/docs"
-Source = "https://github.com/your-org/rag-orc"
+Documentation = "https://github.com/alonecandies/rag-orc/tree/master/docs"
+Source = "https://github.com/alonecandies/rag-orc"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ragorc"]
