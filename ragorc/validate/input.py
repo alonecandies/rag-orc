@@ -86,7 +86,6 @@ class QueryValidator:
 
         query = Query(
             text=text_out,
-            original=text,
             tenant_id=tenant_id,
             top_k=top_k or self.settings.retrieval.top_k,
         )

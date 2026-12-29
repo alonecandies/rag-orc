@@ -1315,12 +1315,13 @@ class PipelineNodes:
             isolate=True,
             expand_parents=False,
         )
-        history = [state["question"], *(state.get("rewrites") or [])]
+        asked = query.original or query.text
+        history = [asked, *(state.get("rewrites") or [])]
         try:
             with timed("check_sufficiency"):
                 check, usage = await self.llm.structured(
                     prompt.render(
-                        question=query.original or query.text,
+                        question=asked,
                         evidence=pack.text or "(nothing retrieved yet)",
                         history=" | ".join(history),
                     ),

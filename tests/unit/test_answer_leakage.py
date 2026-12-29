@@ -30,9 +30,11 @@ import pytest
 
 from ragorc.core.models import Answer, Chunk, Citation, RetrievalSource, ScoredChunk
 from ragorc.core.settings import Settings
+from ragorc.pipeline.graphs import GRAPHS
 from ragorc.security.pii import _DETECTORS, PIIRedactor
 from ragorc.validate.input import QueryValidator
 from ragorc.validate.output import _STREAM_TAIL, AnswerValidator
+from tests.fakes import StubEmbedder, StubReranker
 
 
 def _settings(*, pii: bool = True) -> Settings:
@@ -401,7 +403,7 @@ def test_an_address_is_not_cut_before_it_is_found() -> None:
     assert "ada@" not in reported
 
 
-def _pipeline(settings: Settings, generator: Any = None) -> Any:
+def _pipeline(settings: Settings, generator: Any = None, **parts: Any) -> Any:
     from ragorc.core.models import Query, RetrievalResult
     from ragorc.generate.answer import AnswerGenerator
     from ragorc.pipeline.builder import RAGPipeline
@@ -417,12 +419,13 @@ def _pipeline(settings: Settings, generator: Any = None) -> Any:
             return RetrievalResult(chunks=[_passage()])
 
     settings.cache.semantic_enabled = False  # it would load a model and look for a database
-    llm = StubLLM(text=f"Hello! Write to {_ADDRESS}.")
+    llm = parts.pop("llm", None) or StubLLM(text=f"Hello! Write to {_ADDRESS}.")
     return RAGPipeline(
         settings=settings,
         llm=llm,
         retriever=Corpus(),
         generator=generator or AnswerGenerator(llm, settings),
+        **parts,
     )
 
 
@@ -532,6 +535,44 @@ async def test_the_http_cache_is_cleaned_too() -> None:
     assert response.citations[0].chunk_id == response.chunks[0].id == _CHUNK_ID
     assert response.chunks[0].document_id == _DOCUMENT_ID
     assert _ADDRESS not in response.model_dump_json()
+
+
+# ---------------------------------------------------------------------------
+# The question
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("name", sorted(GRAPHS))
+async def test_the_model_is_not_sent_what_was_redacted_from_the_question(name: str) -> None:
+    """Graders and rewriters ask about the *original* question, which was kept as it had
+    been typed: the address was taken out for the search and sent to the provider."""
+    from tests.fakes import FakeGraphStore, FakeRelationalStore, FakeVectorStore, StubLLM
+
+    settings = _citing()
+    settings.graph.enabled = True
+    settings.retrieval.crag_web_fallback = False
+    # Nothing is good enough, so every loop runs until its limit.
+    llm = StubLLM(
+        responses={
+            "RelevanceGrade": {"relevant": False},
+            "GroundednessGrade": {"grounded": False},
+            "UtilityGrade": {"useful": False},
+            "SufficiencyCheck": {"sufficient": False, "missing_information": "the month"},
+        }
+    )
+    pipeline = _pipeline(
+        settings,
+        llm=llm,
+        dense_embedder=StubEmbedder(),
+        vector_store=FakeVectorStore(),
+        relational_store=FakeRelationalStore(),
+        graph_store=FakeGraphStore(),
+        reranker=StubReranker(),
+    )
+
+    # Not the address in the passage, which the model is shown as it is stored.
+    await pipeline.query("who handles refunds for grace@example.com?", pipeline=name)
+
+    assert llm.calls
+    assert [c["stage"] for c in llm.calls if "grace@" in f"{c['prompt']} {c['system']}"] == []
 
 
 # ---------------------------------------------------------------------------

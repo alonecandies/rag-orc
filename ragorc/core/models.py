@@ -355,8 +355,9 @@ class Query:
 
     text: str
     original: str | None = None
-    """The user's untouched input, preserved across rewrites so the final
-    answer can be graded against what was actually asked."""
+    """The question before any rewrite, so the final answer can be graded
+    against what was actually asked. As validated, not as typed: it goes to the
+    model, and what was redacted from ``text`` must not."""
     variants: tuple[str, ...] = ()
     """Multi-query / step-back / decomposition outputs."""
     hypothetical: str | None = None  # HyDE pseudo-document

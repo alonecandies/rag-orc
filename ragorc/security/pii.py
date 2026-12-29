@@ -2,11 +2,13 @@
 
 Two directions, both necessary:
 
-* **Outbound** — retrieved chunks may carry personal data that should not reach
-  a third-party model provider. Redacting before the prompt is built is the only
-  point where you still control it.
-* **Inbound** — queries and answers get logged and cached; a cached answer
-  containing a customer's card number is a durable liability.
+* **Inbound** — the question goes to a model provider, into the audit log and into
+  the answer cache. It is cleaned before any of them sees it.
+* **Outbound** — the answer, with its citations and passages, is made of what the
+  corpus holds, which is where most of the personal data is.
+
+The passages go into the prompt as they are stored. To keep personal data from the
+model provider, take it out before you index.
 
 Regex detection with validation where the format allows it: a 16-digit string is
 only a card number if it passes Luhn, and checking costs nothing. Validation is
