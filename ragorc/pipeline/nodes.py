@@ -985,9 +985,11 @@ class PipelineNodes:
             return {}
         route = state.get("route")
         chunks = evidence(state)
+        attempts = int(state.get("generate_iterations") or 0) + 1
 
         if not chunks and route is not None and DataStore.NONE in route.stores:
-            return await self._answer_without_retrieval(query, route)
+            answered = await self._answer_without_retrieval(query, route)
+            return {**answered, "generate_iterations": attempts}
 
         retrieval = _replace_chunks(state.get("retrieval"), chunks)
         try:
@@ -1004,6 +1006,7 @@ class PipelineNodes:
             log.warning("generate_failed", error=str(exc)[:200])
             return {
                 "answer": self._abstained(query, chunks, f"generation failed: {exc}"),
+                "generate_iterations": attempts,
                 **failure("generate", exc),
             }
 
@@ -1019,7 +1022,7 @@ class PipelineNodes:
             "usages": [answer.usage] if answer.usage.calls else [],
             "grounded": answer.grounded,
             "groundedness": answer.groundedness,
-            "generate_iterations": int(state.get("generate_iterations") or 0) + 1,
+            "generate_iterations": attempts,
         }
 
     def prompt_for(self, state: RAGState) -> str | None:

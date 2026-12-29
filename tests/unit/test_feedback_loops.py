@@ -16,12 +16,14 @@ from typing import Any
 
 import pytest
 
+from ragorc.core.errors import LLMError
 from ragorc.core.models import Chunk, Query, RetrievalSource, ScoredChunk
 from ragorc.core.settings import Settings
 from ragorc.generate.answer import AnswerGenerator
+from ragorc.pipeline.builder import GRAPHS, RAGPipeline
 from ragorc.pipeline.nodes import PipelineNodes
 from ragorc.pipeline.state import initial_state
-from tests.fakes import StubLLM
+from tests.fakes import FakeGraphStore, FakeVectorStore, StubEmbedder, StubLLM, StubReranker
 
 
 def _settings(**over: Any) -> Settings:
@@ -273,3 +275,40 @@ async def test_usage_sum_adds_rather_than_replaces() -> None:
 
     assert total.calls == 6
     assert total.cost_usd == pytest.approx(0.06)
+
+
+# ---------------------------------------------------------------------------
+# What counts as an attempt
+# ---------------------------------------------------------------------------
+class _Down(StubLLM):
+    async def complete(self, *args: Any, **kwargs: Any) -> Any:
+        raise LLMError("the provider is down")
+
+    structured = complete
+
+
+def _pipeline(llm: StubLLM) -> RAGPipeline:
+    settings = _settings(graph={"enabled": True}, security={"enforce_tenant_isolation": False})
+    pipeline = RAGPipeline(
+        settings=settings,
+        llm=llm,
+        vector_store=FakeVectorStore(),
+        graph_store=FakeGraphStore(),
+        dense_embedder=StubEmbedder(),
+        reranker=StubReranker(),
+        retriever=_Recording(),
+        generator=AnswerGenerator(llm, settings),
+    )
+    pipeline._web = _Recording()  # the default one asks a search engine
+    return pipeline
+
+
+@pytest.mark.parametrize("question", ["how long does a refund take?", "Hello!"])
+@pytest.mark.parametrize("name", sorted(GRAPHS))
+async def test_a_model_that_is_down_ends_in_an_abstention(name: str, question: str) -> None:
+    """An attempt that failed was not counted, so the graphs that try again went on until
+    the recursion limit raised. That limit is there in case the counter is wrong."""
+    answer = await _pipeline(_Down()).query(question, pipeline=name)
+
+    assert answer.abstained
+    assert answer.metadata["generate_iterations"] <= 3
