@@ -356,7 +356,10 @@ def new_request_context(
     try:
         yield steps, ledger
     finally:
-        _trace_var.reset(trace_token)
-        _ledger_var.reset(ledger_token)
+        # The event loop closes a stream that the client hung up on in a context of its
+        # own, where nothing was set and nothing can be put back.
+        with contextlib.suppress(ValueError):
+            _trace_var.reset(trace_token)
+            _ledger_var.reset(ledger_token)
         if request_id:
             structlog.contextvars.unbind_contextvars("request_id")

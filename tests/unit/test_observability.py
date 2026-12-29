@@ -18,6 +18,7 @@ something the code did not do:
 from __future__ import annotations
 
 import ast
+import asyncio
 import inspect
 import textwrap
 from pathlib import Path
@@ -250,6 +251,26 @@ async def test_a_stream_ends_with_what_it_cost(service: RagService) -> None:
     done = orjson.loads(dict(events)["done"])
     assert done["cost"]["total_cost_usd"] > 0
     assert _audited_costs(service) == [done["cost"]["total_cost_usd"]]
+
+
+async def test_a_stream_that_was_hung_up_on_ends_quietly(service: RagService) -> None:
+    """Nobody reads it any more, so the event loop closes the generators, in a context
+    that has never seen the request. Every one of them logged a traceback."""
+    reported: list[dict[str, Any]] = []
+    loop = asyncio.get_running_loop()
+    loop.set_exception_handler(lambda _loop, context: reported.append(context))
+    streams = [service.stream(REQUEST)]
+
+    async def read_one_token() -> None:
+        async for event, _data in streams[0]:
+            if event == "token":
+                return
+
+    await asyncio.create_task(read_one_token())
+    streams.clear()
+    await asyncio.sleep(0.01)
+
+    assert reported == []
 
 
 async def test_a_graph_without_a_ledger_of_its_own_is_billed_too(service: RagService) -> None:
