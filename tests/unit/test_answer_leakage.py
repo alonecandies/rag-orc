@@ -240,6 +240,8 @@ def _passage() -> ScoredChunk:
             document_id=_DOCUMENT_ID,
             contextual_prefix=f"From the mail of {_ADDRESS}.",
             metadata={
+                "id": _ADDRESS,  # as the fields of a JSON record are kept
+                "document_id": _DOCUMENT_ID,
                 "source": f"mail of {_ADDRESS}.txt",
                 "file": PurePosixPath(f"/mail/{_ADDRESS}.txt"),
                 "people": [{"name": "Ada", "mail": _ADDRESS}],
@@ -525,8 +527,14 @@ async def test_the_http_cache_is_cleaned_too() -> None:
     service.semantic = _Cached(
         {
             "answer": quote,
-            "citations": [{"chunk_id": _CHUNK_ID, "quote": quote, "claim": quote}],
-            "chunks": [{"id": _CHUNK_ID, "document_id": _DOCUMENT_ID, "content": quote}],
+            "citations": [
+                {
+                    "chunk_id": _CHUNK_ID,
+                    "document_id": _DOCUMENT_ID,
+                    "quote": quote,
+                    "claim": quote,
+                }
+            ],
         }
     )
 
@@ -534,8 +542,8 @@ async def test_the_http_cache_is_cleaned_too() -> None:
 
     assert response is not None
     assert "Refunds are handled by the owner" in response.citations[0].quote
-    assert response.citations[0].chunk_id == response.chunks[0].id == _CHUNK_ID
-    assert response.chunks[0].document_id == _DOCUMENT_ID
+    assert response.citations[0].chunk_id == _CHUNK_ID
+    assert response.citations[0].document_id == _DOCUMENT_ID
     assert _ADDRESS not in response.model_dump_json()
 
 

@@ -360,9 +360,9 @@ class PIIRedactor:
                 text = str(value)
                 return value if (new := clean(text)) is text else new
             if isinstance(value, Mapping):
-                # A passage as a cache keeps it. In other mappings, an `id` can be an address.
-                ids = _ID_NAMES | {"id"} if "document_id" in value else _ID_NAMES
-                pairs = [(clean(k), v if k in ids else clean(v), k, v) for k, v in value.items()]
+                pairs = [
+                    (clean(k), v if k in _ID_NAMES else clean(v), k, v) for k, v in value.items()
+                ]
                 if all(new_k is k and new_v is v for new_k, new_v, k, v in pairs):
                     return value
                 cleaned: dict[Any, Any] = {}
