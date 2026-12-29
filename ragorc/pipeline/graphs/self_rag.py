@@ -72,7 +72,7 @@ from langgraph.graph.state import CompiledStateGraph
 from ragorc.core.settings import Settings
 from ragorc.core.telemetry import trace_step
 from ragorc.pipeline.nodes import PipelineNodes
-from ragorc.pipeline.state import RAGState
+from ragorc.pipeline.state import RAGState, needs_no_documents
 
 log = structlog.get_logger(__name__)
 
@@ -98,8 +98,11 @@ def verdict(state: RAGState) -> str:
     failure — an unsupported answer is wrong in a way a merely off-target answer is
     not — and because the two rewrites it implies are different, so the label has to
     say *which* failure happened rather than just that one did.
+
+    An answer that needed no documents has none to be grounded in. It only has to be
+    useful.
     """
-    if not bool(state.get("grounded", True)):
+    if not needs_no_documents(state) and not bool(state.get("grounded", True)):
         return "ungrounded"
     if not bool(state.get("useful", True)):
         return "not_useful"
@@ -159,6 +162,9 @@ def decide_after_judge(state: RAGState, *, settings: Settings) -> str:
     Once the retries are exhausted the abstention stands — and goes through the
     ``abstain`` node anyway, so the attempt count and the gate are recorded the same way
     on every path that ends in a refusal.
+
+    A question that needs no documents gets one attempt. The next one would ask the model
+    the same again: there is no evidence that could be better.
     """
     label = verdict(state)
     answer = state.get("answer")
@@ -167,7 +173,7 @@ def decide_after_judge(state: RAGState, *, settings: Settings) -> str:
         return _ACCEPT
 
     attempts = int(state.get("generate_iterations") or 0)
-    if attempts > _budget(settings):
+    if attempts > _budget(settings) or needs_no_documents(state):
         log.info("self_rag_exhausted", attempts=attempts, verdict=label, declined=declined)
         return _ABSTAIN
     log.info("self_rag_retry", attempt=attempts, verdict=label, declined=declined)

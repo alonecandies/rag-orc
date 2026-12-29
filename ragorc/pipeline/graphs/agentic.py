@@ -11,6 +11,9 @@
                                                                         +-> rewrite -> grade
                                                                         +-> abstain -> END
 
+A question that needs no documents goes from ``route`` straight to ``generate``, and
+gets one attempt.
+
 Three feedback loops run in one graph: CRAG on the documents, multi-hop on the
 evidence chain, Self-RAG on the answer. Every translation strategy runs, self-query
 extracts metadata filters, the router picks the backends, and the multi-store fan-out
@@ -112,9 +115,10 @@ from langgraph.graph.state import CompiledStateGraph
 from ragorc.core.models import GradeLabel
 from ragorc.core.settings import Settings
 from ragorc.core.telemetry import current_ledger
+from ragorc.pipeline.graphs.crag import decide_after_route
 from ragorc.pipeline.graphs.self_rag import judge, verdict
 from ragorc.pipeline.nodes import PipelineNodes
-from ragorc.pipeline.state import RAGState
+from ragorc.pipeline.state import RAGState, needs_no_documents
 
 log = structlog.get_logger(__name__)
 
@@ -245,7 +249,8 @@ def decide_after_judge(state: RAGState, *, settings: Settings) -> str:
         return _ACCEPT
 
     attempts = int(state.get("generate_iterations") or 0)
-    if attempts > max(int(settings.generation.self_rag_max_retries), 0):
+    budget = max(int(settings.generation.self_rag_max_retries), 0)
+    if attempts > budget or needs_no_documents(state):
         return _ABSTAIN
     if not budget_available():
         log.info("agentic_retry_declined", attempts=attempts, verdict=label, reason="budget")
@@ -307,7 +312,7 @@ def build(
     graph.add_edge("validate", "translate")
     graph.add_edge("translate", "construct")
     graph.add_edge("construct", "route")
-    graph.add_edge("route", _GRADE)
+    graph.add_conditional_edges("route", decide_after_route, [_GRADE, _GENERATE])
 
     graph.add_conditional_edges(
         _GRADE,

@@ -5,6 +5,8 @@
                                              +-> INCORRECT -> rewrite -> web -> grade
                                                               (bounded)
 
+A question that needs no documents goes from ``route`` straight to ``generate``.
+
 The failure this graph exists to fix
 ------------------------------------
 A retriever always returns its top-k, whether or not the corpus contains the answer.
@@ -79,11 +81,18 @@ from langgraph.graph.state import CompiledStateGraph
 from ragorc.core.models import GradeLabel
 from ragorc.core.settings import Settings
 from ragorc.pipeline.nodes import PipelineNodes
-from ragorc.pipeline.state import RAGState
+from ragorc.pipeline.state import RAGState, needs_no_documents
 
 log = structlog.get_logger(__name__)
 
-__all__ = ["NAME", "build", "decide_after_grade", "decide_after_web", "recursion_limit"]
+__all__ = [
+    "NAME",
+    "build",
+    "decide_after_grade",
+    "decide_after_route",
+    "decide_after_web",
+    "recursion_limit",
+]
 
 NAME = "crag"
 
@@ -97,6 +106,15 @@ _GRADE = "grade"
 def _budget(settings: Settings) -> int:
     """How many corrective retries the loop may take."""
     return max(int(settings.generation.rrr_max_rewrites), 0)
+
+
+def decide_after_route(state: RAGState) -> str:
+    """Skip the grading when nothing is to be looked for.
+
+    No documents would count as bad ones: a greeting would be rewritten, and sent to a
+    web search.
+    """
+    return _GENERATE if needs_no_documents(state) else _GRADE
 
 
 def decide_after_grade(state: RAGState, *, settings: Settings) -> str:
@@ -166,7 +184,7 @@ def build(
     graph.add_edge(START, "validate")
     graph.add_edge("validate", "translate")
     graph.add_edge("translate", "route")
-    graph.add_edge("route", _GRADE)
+    graph.add_conditional_edges("route", decide_after_route, [_GRADE, _GENERATE])
     graph.add_conditional_edges(
         _GRADE,
         lambda state: decide_after_grade(state, settings=resolved),

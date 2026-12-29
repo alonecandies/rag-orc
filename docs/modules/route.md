@@ -34,7 +34,9 @@ build_router(name, *, llm=None, embedder=None, settings=None, **kw)
 
 `RouteDecision(stores, prompt_name, confidence, reasoning, method)` — `stores` is a
 tuple of `DataStore` members, and `DataStore.NONE` is a legitimate outcome meaning
-"this question needs no retrieval at all".
+"this question needs no retrieval at all". `adaptive`, `crag`, `self_rag` and `agentic`
+then answer without documents, and `query` marks that answer as not grounded. The other
+three pipelines do not ask the router.
 
 ## Why hybrid is the default shape
 

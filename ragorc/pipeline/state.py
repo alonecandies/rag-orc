@@ -63,6 +63,7 @@ from typing import Annotated, Any, TypedDict
 
 from ragorc.core.models import (
     Answer,
+    DataStore,
     GradeLabel,
     Query,
     RetrievalResult,
@@ -79,6 +80,7 @@ __all__ = [
     "gathered",
     "initial_state",
     "merge_store_lists",
+    "needs_no_documents",
     "total_usage",
 ]
 
@@ -234,6 +236,15 @@ def evidence(state: RAGState) -> list[ScoredChunk]:
     for rank, scored in enumerate(merged):
         scored.rank = rank
     return merged
+
+
+def needs_no_documents(state: RAGState) -> bool:
+    """Whether the router decided to answer this question without documents.
+
+    ``none`` next to a real store is a router that is not sure. Then the store wins.
+    """
+    route = state.get("route")
+    return route is not None and set(route.stores) == {DataStore.NONE} and not evidence(state)
 
 
 def gathered(state: RAGState) -> list[ScoredChunk]:

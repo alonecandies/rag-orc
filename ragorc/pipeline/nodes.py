@@ -84,7 +84,7 @@ from ragorc.core.telemetry import timed, trace_step
 from ragorc.generate.answer import AnswerGenerator
 from ragorc.llm.prompts import get_prompt, resolve_prompt_name
 from ragorc.llm.router import ModelRouter, Task
-from ragorc.pipeline.state import RAGState, evidence, failure, gathered
+from ragorc.pipeline.state import RAGState, evidence, failure, gathered, needs_no_documents
 from ragorc.retrieve.fusion import fuse
 from ragorc.retrieve.noise import NoiseFilter
 from ragorc.security.injection import render_untrusted_passages
@@ -987,7 +987,7 @@ class PipelineNodes:
         chunks = evidence(state)
         attempts = int(state.get("generate_iterations") or 0) + 1
 
-        if not chunks and route is not None and DataStore.NONE in route.stores:
+        if needs_no_documents(state):
             answered = await self._answer_without_retrieval(query, route)
             return {**answered, "generate_iterations": attempts}
 

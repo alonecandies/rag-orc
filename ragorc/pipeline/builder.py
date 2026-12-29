@@ -106,7 +106,13 @@ from ragorc.llm.openrouter import OpenRouterLLM
 from ragorc.llm.router import ModelRouter
 from ragorc.pipeline.graphs import GRAPHS, build_graph, graph_names
 from ragorc.pipeline.nodes import PipelineNodes
-from ragorc.pipeline.state import RAGState, evidence, initial_state, total_usage
+from ragorc.pipeline.state import (
+    RAGState,
+    evidence,
+    initial_state,
+    needs_no_documents,
+    total_usage,
+)
 from ragorc.retrieve.compress import build_compressor
 from ragorc.retrieve.hybrid import HybridRetriever
 from ragorc.retrieve.rerank import build_reranker
@@ -1608,6 +1614,14 @@ class RAGPipeline:
                     return
                 retrieval = RetrievalResult(chunks=evidence(state))
                 chunks = len(retrieval.chunks)
+                if needs_no_documents(state):
+                    # In one piece. The generator does not start without evidence.
+                    answer = (await nodes.generate(state))["answer"]
+                    text = self._outbound.redact(answer).text
+                    if keep_text:
+                        emitted.append(text)
+                    yield text
+                    return
                 async for delta in self.generator.stream(
                     query,
                     retrieval,

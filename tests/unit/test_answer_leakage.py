@@ -446,6 +446,10 @@ async def test_an_answer_without_a_lookup_is_cleaned_too() -> None:
     assert answer.text == "Hello! Write to [EMAIL_REDACTED]."
     assert answer.metadata["validation"] == {"pii_redacted": ["EMAIL"]}
 
+    streamed = [part async for part in pipeline.stream("hello", pipeline="adaptive")]
+
+    assert "".join(streamed) == answer.text
+
 
 async def test_an_answer_after_a_failure_is_cleaned_too() -> None:
     """The pipeline writes it itself, with the passages and with the error, which quotes

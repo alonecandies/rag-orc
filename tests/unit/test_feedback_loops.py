@@ -17,7 +17,16 @@ from typing import Any
 import pytest
 
 from ragorc.core.errors import LLMError
-from ragorc.core.models import Chunk, Query, RetrievalSource, ScoredChunk
+from ragorc.core.models import (
+    Chunk,
+    DataStore,
+    Query,
+    RetrievalSource,
+    RouteDecision,
+    ScoredChunk,
+    Usage,
+)
+from ragorc.core.schemas import UtilityGrade
 from ragorc.core.settings import Settings
 from ragorc.generate.answer import AnswerGenerator
 from ragorc.pipeline.builder import GRAPHS, RAGPipeline
@@ -287,7 +296,13 @@ class _Down(StubLLM):
     structured = complete
 
 
-def _pipeline(llm: StubLLM) -> RAGPipeline:
+class _Nothing(_Recording):
+    async def retrieve(self, query: Query, *, top_k: int | None = None, **kw: Any) -> list[Any]:
+        self.asked.append(top_k)
+        return []
+
+
+def _pipeline(llm: StubLLM, source: type[_Recording] = _Recording) -> RAGPipeline:
     settings = _settings(graph={"enabled": True}, security={"enforce_tenant_isolation": False})
     pipeline = RAGPipeline(
         settings=settings,
@@ -296,10 +311,10 @@ def _pipeline(llm: StubLLM) -> RAGPipeline:
         graph_store=FakeGraphStore(),
         dense_embedder=StubEmbedder(),
         reranker=StubReranker(),
-        retriever=_Recording(),
+        retriever=source(),
         generator=AnswerGenerator(llm, settings),
     )
-    pipeline._web = _Recording()  # the default one asks a search engine
+    pipeline._web = source()  # the default one asks a search engine
     return pipeline
 
 
@@ -312,3 +327,64 @@ async def test_a_model_that_is_down_ends_in_an_abstention(name: str, question: s
 
     assert answer.abstained
     assert answer.metadata["generate_iterations"] <= 3
+
+
+# ---------------------------------------------------------------------------
+# A question that needs no documents
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("name", ["adaptive", "agentic", "crag", "self_rag"])
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_a_greeting_is_answered(name: str, streamed: bool) -> None:
+    """These four ask the router, and it says that a greeting needs no documents. Only
+    `adaptive` listened, and not in a stream. The others took the documents that nobody
+    looked for as bad ones: they searched the web for the greeting, and gave up."""
+    pipeline = _pipeline(StubLLM(text="Hello! How can I help?"))
+
+    if streamed:
+        parts = [part async for part in pipeline.stream("Hello!", pipeline=name)]
+        text = "".join(parts).strip()
+    else:
+        answer = await pipeline.query("Hello!", pipeline=name)
+        text = answer.text
+        assert not answer.abstained
+        assert not answer.grounded, "nothing supports it, and it must say so"
+
+    assert text == "Hello! How can I help?"
+    assert not pipeline._web.asked
+
+
+@pytest.mark.parametrize("name", ["agentic", "self_rag"])
+async def test_a_direct_answer_still_has_to_be_useful(name: str) -> None:
+    """Without documents it cannot be grounded. It can miss the question. Then there is
+    nothing to try again with: the same question, and no documents either."""
+    llm = StubLLM(text="I like cheese.", responses={"UtilityGrade": UtilityGrade(useful=False)})
+    pipeline = _pipeline(llm)
+
+    answer = await pipeline.query("Hello!", pipeline=name)
+
+    assert answer.abstained
+    assert answer.metadata["generate_iterations"] == 1
+    assert not pipeline._web.asked
+
+
+@pytest.mark.parametrize("name", ["adaptive", "agentic", "crag", "self_rag"])
+@pytest.mark.parametrize("streamed", [False, True])
+async def test_a_router_that_is_not_sure_looks_first(name: str, streamed: bool) -> None:
+    """A custom router can name a store next to `none`. Then the store wins, and when it
+    has nothing, the model does not answer from its own knowledge."""
+
+    class Unsure:
+        async def route(self, query: Query) -> tuple[RouteDecision, Usage]:
+            return RouteDecision(stores=(DataStore.NONE, DataStore.VECTOR)), Usage()
+
+    pipeline = _pipeline(StubLLM(text="It takes 30 days."), _Nothing)
+    pipeline._router = Unsure()
+    question = "how long does a refund take?"
+
+    if streamed:
+        text = "".join([part async for part in pipeline.stream(question, pipeline=name)])
+    else:
+        text = (await pipeline.query(question, pipeline=name)).text
+
+    assert pipeline.vector_leg.asked
+    assert text == pipeline.settings.generation.abstain_message
