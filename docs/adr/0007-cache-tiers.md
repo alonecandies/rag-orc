@@ -34,14 +34,14 @@ Three rules that keep it correct:
 
 1. **Never cache a sample.** `temperature > 0` bypasses the cache entirely;
    memoizing a sampled generation defeats the reason for sampling.
-2. **The semantic threshold is strict (0.97), and strict is not the same as
+2. **The semantic threshold is strict (0.995), and strict is not the same as
    safe.** Below ~0.95 you begin serving answers to questions that were merely
    similar. Above it you can still serve the *opposite* answer: on the shipped
    `BAAI/bge-small-en-v1.5`, "...over $500?" against "...under $500?" scores
-   0.9924, while an honest paraphrase of the same question scores 0.9596. The
-   similarity ordering the model provides is not the ordering this cache needs,
-   so the number belongs to the embedder — read the docstring on
-   `cache.semantic_threshold` before moving it.
+   0.9924, and 0.998 inside a longer question, while an honest paraphrase of the
+   same question scores 0.9596. The similarity ordering the model provides is
+   not the ordering this cache needs, so the number belongs to the embedder —
+   read the docstring on `cache.semantic_threshold` before moving it.
 3. **Content-hash keys, not identity keys.** Because chunk ids are derived from
    content (see `core/ids.py`), an unchanged document's chunks hash identically
    and a full re-ingest becomes a no-op instead of a full re-embed.
@@ -59,8 +59,9 @@ a service outage.
   nobody's traffic, and against the shipped embedder (2026-08-20) the paraphrase
   premise in *Context* does not hold — paraphrases land at 0.93-0.97, tangled up
   with questions whose answers differ. What the tier does catch is the same
-  question re-asked with different case, punctuation or whitespace (0.995-1.000),
-  which is common in a chat UI and worth having. Measure it on your own traffic
-  before budgeting for it; [cost.md](../cost.md) carries the numbers.
+  question re-asked with different case or whitespace (1.000) and sometimes
+  without its question mark (0.979-0.998), which is common in a chat UI and worth
+  having. Measure it on your own traffic before budgeting for it;
+  [cost.md](../cost.md) carries the numbers.
 - Cache statistics are first-class: `CostLedger.report()` includes
   `cache_hit_rate`, because a cost report without it is unreadable.

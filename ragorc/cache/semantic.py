@@ -10,7 +10,7 @@ That is why its hit rate matters more than the exact-cache's: an exact hit saves
 one call, a semantic hit saves twenty.
 
 The danger is symmetrical. Set the threshold too low and you confidently answer a
-question nobody asked, which is worse than any cache miss. Default 0.97, and the
+question nobody asked, which is worse than any cache miss. Default 0.995, and the
 docstring on the setting says to be conservative for exactly this reason.
 
 Storage is a small Qdrant collection rather than a bespoke index: it is already a

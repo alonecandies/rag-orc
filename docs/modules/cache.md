@@ -46,7 +46,8 @@ embeds the question and looks for a *near* neighbour among previously answered o
 so a hit skips the entire pipeline — an exact hit saves one call, a semantic hit
 saves twenty. The danger is symmetrical: below about 0.95 similarity you start
 returning confident answers to questions nobody asked, which is worse than any
-miss. Default 0.97, and be conservative moving it.
+miss. Default 0.995, and be conservative moving it. A long question in which one
+word was changed can still clear it; [cost.md](../cost.md) has the numbers.
 
 One behaviour worth knowing: `SemanticCache.set` refuses to store an abstention. An
 abstention is a statement about what the index held at one moment, and replaying it
@@ -83,7 +84,7 @@ cross-tenant data leak with a latency improvement.
 `cache.enabled` | `False` makes `build_cache` return `NullCache` |
 `cache.memory_max_items` · `memory_ttl_s` | the in-process tier |
 `cache.redis_url` · `redis_ttl_s` · `redis_prefix` | empty URL disables the shared tier |
-`cache.semantic_enabled` · `semantic_threshold` | 0.97; treat downward moves as a correctness change |
+`cache.semantic_enabled` · `semantic_threshold` | 0.995; treat downward moves as a correctness change |
 `cache.semantic_collection` · `semantic_ttl_s` | a small Qdrant collection, TTL by payload filter |
 `cache.cache_llm` | completions and structured output |
 `cache.cache_embeddings` | content-hash keyed vectors |

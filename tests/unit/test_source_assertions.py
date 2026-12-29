@@ -51,7 +51,7 @@ _TESTS = _ROOT / "tests"
 #: notice", which is the whole distinction this file exists to make.
 _DELIBERATE_PROSE: dict[str, str] = {
     "0.9596": "test_core: the docstring must record the measured paraphrase score",
-    "0.9924": "test_core: and the wrong-answer pair that clears the threshold",
+    "0.9924": "test_core: and the wrong-answer pair the threshold has to keep out",
     "not what bounds an ingest": (
         "test_ingest_budget: the early return in _check_budget must stay documented, "
         "because an undocumented one was cited as a compensating control that does not run"

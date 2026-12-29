@@ -58,7 +58,7 @@ The semantic cache sits in front of all of it
 A semantic hit skips the entire pipeline — no retrieval, no reranking, no synthesis — so
 it saves twenty calls where an exact cache hit saves one. That makes it the largest
 single cost lever in a production deployment and the one setting to be conservative
-with; the default threshold of 0.97 is strict on purpose, because below ~0.95 you start
+with; the default threshold of 0.995 is strict on purpose, because below ~0.95 you start
 answering questions nobody asked.
 """
 

@@ -10,7 +10,7 @@ Two layers with different hit characteristics:
 * **Semantic** — nearest-neighbour lookup over question embeddings, so "what is
   X" can serve the cached answer for "explain X". This is the largest single
   cost lever in a production RAG service, and also the most dangerous: too low
-  a threshold and you answer a question nobody asked. Default 0.97.
+  a threshold and you answer a question nobody asked. Default 0.995.
 
 Only deterministic calls are cached. ``temperature > 0`` bypasses the cache,
 because caching a sample defeats the purpose of sampling.

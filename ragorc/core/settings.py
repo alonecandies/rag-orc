@@ -345,28 +345,31 @@ class CacheSettings(BaseModel):
     this repo's corpus): that exact pair scores **0.9596**, well under the
     threshold below, and paraphrases in general land at 0.93-0.97 — the same band
     as questions that have *different answers*. What does clear the threshold is
-    the same question re-asked with different case, punctuation or whitespace
-    (0.9953-1.0000), which is common enough in a chat UI or a retried request to
-    be worth caching, but is not a paraphrase cache and cannot be budgeted at a
-    hit rate taken from someone else's traffic. Measure yours before counting on
-    it, and see ``semantic_threshold`` for the part that is model-dependent."""
-    semantic_threshold: float = 0.97
+    the same question re-asked with different case or whitespace (1.0000) and,
+    one time in three, without its question mark (0.979-0.998), which is common
+    enough in a chat UI or a retried request to be worth caching, but is not a
+    paraphrase cache and cannot be budgeted at a hit rate taken from someone
+    else's traffic. Measure yours before counting on it, and see
+    ``semantic_threshold`` for the part that is model-dependent."""
+    semantic_threshold: float = 0.995
     """Strict, and strict is not the same as safe — this number belongs to the
     *model*, not to an abstract notion of similarity.
 
     Measured on the shipped embedder: "Who approves expenses over $500?" against
-    "...under $500?" scores **0.9924**, i.e. above this threshold with the
+    "...under $500?" scores **0.9924**, just below this threshold with the
     opposite meaning, because a one-word inversion barely moves a mean-pooled
     384-dim vector while a rephrasing moves it a lot. So the ordering the cache
-    needs is not the ordering the model provides. In the same run the highest
-    wrong pair was 0.9924 and the lowest surface-form variant of the *same*
-    question was 0.9953: 0.995 is the value that separates them, and it is what to
-    set if serving the opposite question's answer is unacceptable in your domain.
+    needs is not the ordering the model provides, and no value separates right hits
+    from wrong ones: the longer the question, the less one word moves it. Of 12
+    made-up pairs of 21 to 30 words that differ in one word, 2 clear this threshold
+    (up to 0.9990) and 7 clear 0.97. Switch ``semantic_enabled`` off if serving the
+    opposite question's answer is unacceptable in your domain.
 
     Lowering it does not buy paraphrase hits — those sit at 0.93-0.97, tangled up
-    with questions whose answers differ — it only buys wrong ones. Any change here
-    is a correctness change, and it needs re-measuring against the model you
-    actually run, not against this number."""
+    with questions whose answers differ. It buys the questions without a question
+    mark, and more wrong answers. Any change here is a correctness change, and it
+    needs re-measuring against the model you actually run, not against this
+    number."""
     semantic_collection: str = "ragorc_semantic_cache"
     semantic_ttl_s: float = 3600.0
 

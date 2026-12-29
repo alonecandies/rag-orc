@@ -498,10 +498,9 @@ def test_semantic_cache_settings_document_what_the_model_can_do() -> None:
     assert "hit rates are 20-40% on real traffic" not in source.lower()
     assert "single largest cost lever in a production" not in source.lower()
     assert "0.9596" in source, "the docstring must state the measured paraphrase score"
-    assert "0.9924" in source, "and the wrong-answer pair that clears the threshold"
-    # The default itself is unchanged: five other files quote 0.97, and the
-    # measurement argues for raising it, never for lowering it.
-    assert CacheSettings().semantic_threshold == 0.97
+    assert "0.9924" in source, "and the wrong-answer pair the threshold has to keep out"
+    # Other files quote the number; change them together.
+    assert CacheSettings().semantic_threshold == 0.995
 
     # ADR-0007 is where the figure came from, and a retraction that leaves the
     # source standing is not a retraction — the number gets copied back out of it.

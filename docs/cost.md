@@ -72,20 +72,27 @@ Measured on this repo's corpus questions with the shipped default embedder
 (`BAAI/bge-small-en-v1.5`, cosine), which is what decides the numbers:
 
 ```
-same question, different case / punctuation      0.995-1.000   hits at 0.97
+same question, different case / whitespace       1.000         hits
+same question without its question mark          0.979-0.998   hits one time in three
 paraphrase ("what is X" / "explain X")           0.93-0.97     does not hit
 different question, same topic                   0.57-0.94     must not hit
-"...over $500?" vs "...under $500?"              0.9924        hits, and is wrong
+"...over $500?" vs "...under $500?"              0.9924        does not hit
+the same inversion in a question of 30 words     0.998         hits, and is wrong
 ```
 
-So with the shipped model this tier is a case- and punctuation-insensitive cache
+The first two rows and the last one come from made-up questions: 35 short ones, and
+12 pairs of 21 to 30 words that differ in one word. Of those pairs, 2 hit at the
+default of 0.995 and 7 at 0.97.
+
+So with the shipped model this tier is a case- and whitespace-insensitive cache
 over repeated questions rather than the paraphrase cache it was once documented
-as, and it can still hit on a one-word inversion. Budget it from your own traffic,
-and read the docstring on `cache.semantic_threshold` before moving the number.
+as, and it can still hit on a one-word inversion. Where that is unacceptable, switch
+it off; the exact tiers stay on. Budget it from your own traffic, and read the
+docstring on `cache.semantic_threshold` before moving the number.
 
 ```bash
 RAGORC_CACHE__SEMANTIC_ENABLED=true
-RAGORC_CACHE__SEMANTIC_THRESHOLD=0.97   # 0.995 excludes every wrong pair above
+RAGORC_CACHE__SEMANTIC_THRESHOLD=0.995
 RAGORC_CACHE__REDIS_URL=redis://localhost:6379/0   # required with >1 worker
 ```
 
