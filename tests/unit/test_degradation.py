@@ -22,6 +22,8 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import pytest
+
 from ragorc.core.models import Chunk, DataStore, Query, RetrievalResult, ScoredChunk
 from ragorc.core.settings import Settings
 
@@ -250,3 +252,19 @@ async def test_a_retriever_that_reports_no_timings_is_not_judged() -> None:
     retriever = _multi(_NoTimings())
     await retriever.retrieve_detailed(Query(text="q"), top_k=3)
     assert retriever.breakers[DataStore.VECTOR]._failures == 0
+
+
+async def test_the_linear_engine_says_that_it_cannot_list_or_delete() -> None:
+    """The service answers with it when the orchestration layer did not start. Both
+    calls were an ``AttributeError`` then, a 500 that told nobody what was wrong."""
+    from ragorc.core.errors import TransientError
+    from ragorc.server.app import RagService, _status_for
+    from ragorc.server.schemas import DeleteRequest
+
+    service = RagService(_settings())
+    service.engine = service.linear
+
+    for call in (service.documents(), service.delete(DeleteRequest(document_ids=["policy"]))):
+        with pytest.raises(TransientError, match="orchestration layer") as refused:
+            await call
+        assert _status_for(refused.value) == 503

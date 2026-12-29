@@ -1406,6 +1406,14 @@ class RagService:
         )
 
     # -- ingest ------------------------------------------------------------
+    def _document_engine(self) -> Any:
+        """The linear engine answers and ingests, but can neither list nor delete."""
+        if self.engine is self.linear:
+            raise TransientError(
+                "documents cannot be listed or deleted: the orchestration layer did not start"
+            )
+        return self.engine
+
     async def documents(
         self,
         *,
@@ -1424,7 +1432,8 @@ class RagService:
                 bindings=self.tenant_bindings,
                 settings=self.settings.security,
             )
-            rows = await self.engine.documents(tenant_id=tenant, source=source, limit=limit)
+            engine = self._document_engine()
+            rows = await engine.documents(tenant_id=tenant, source=source, limit=limit)
         return DocumentsResponse(
             request_id=request_id,
             documents=[DocumentSummary(**row) for row in rows],
@@ -1453,7 +1462,7 @@ class RagService:
                 bindings=self.tenant_bindings,
                 settings=self.settings.security,
             )
-            report = await self.engine.delete(request.document_ids, tenant_id=tenant)
+            report = await self._document_engine().delete(request.document_ids, tenant_id=tenant)
         return DeleteResponse(
             request_id=request_id,
             documents=report.documents,
