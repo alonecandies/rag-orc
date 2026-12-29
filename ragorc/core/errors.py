@@ -36,10 +36,11 @@ class RagOrcError(Exception):
         self.detail = detail
 
     def __str__(self) -> str:
-        if not self.detail:
-            return self.message
-        extras = " ".join(f"{k}={v!r}" for k, v in self.detail.items())
-        return f"{self.message} ({extras})"
+        """Without what a person or a model wrote, because this is what gets logged."""
+        extras = " ".join(
+            f"{k}={v!r}" for k, v in self.detail.items() if k not in ("question", "raw")
+        )
+        return f"{self.message} ({extras})" if extras else self.message
 
 
 class ConfigError(RagOrcError):

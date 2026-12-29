@@ -884,7 +884,7 @@ class PipelineNodes:
             log.info("rewrite_unchanged", iteration=iteration)
             return {"retrieve_iterations": iteration, "usages": [usage]}
 
-        log.info("rewritten", iteration=iteration, query=rewritten[:100])
+        log.info("rewritten", iteration=iteration)
         return {
             "query": self._respell(query, rewritten, reason="rewrite"),
             "rewrites": [rewritten],
@@ -1340,8 +1340,8 @@ class PipelineNodes:
         log.info(
             "sufficiency",
             sufficient=bool(check.sufficient),
-            follow_up=follow_up[:100],
-            entities=check.next_entities[:5],
+            follow_up=bool(follow_up),
+            entities=len(check.next_entities),
         )
         return {"sufficient": bool(check.sufficient), "follow_up": follow_up, "usages": [usage]}
 
@@ -1643,7 +1643,7 @@ class PipelineNodes:
                 "answer": self._abstained(query, [], f"direct answer failed: {exc}"),
                 **failure("generate", exc),
             }
-        log.info("answered_without_retrieval", reasoning=(route.reasoning if route else None))
+        log.info("answered_without_retrieval", method=(route.method if route else None))
         return {
             "answer": Answer(
                 text=text.strip(),

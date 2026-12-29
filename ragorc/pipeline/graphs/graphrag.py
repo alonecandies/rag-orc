@@ -255,7 +255,7 @@ async def classify_node(state: RAGState) -> dict[str, Any]:
     query = state.get("query")
     question = (query.original or query.text) if query is not None else state["question"]
     mode = classify(question)
-    log.info("graphrag_mode", mode=mode, question=question[:120])
+    log.info("graphrag_mode", mode=mode)
     return {"search_mode": mode}
 
 

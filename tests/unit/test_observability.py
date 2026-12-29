@@ -27,6 +27,7 @@ from typing import Any
 import orjson
 import pytest
 
+from ragorc.core.errors import ConstructionError, StructuredOutputError
 from ragorc.core.models import Answer, Chunk, Query, RetrievalResult, ScoredChunk
 from ragorc.core.settings import Settings
 from ragorc.generate.answer import AnswerGenerator
@@ -175,6 +176,61 @@ def test_every_wiring_honours_trace_enabled() -> None:
             assert "trace" in names, (
                 f"{path.name}:{node.lineno} opens a context without honouring trace_enabled"
             )
+
+
+# ---------------------------------------------------------------------------
+# log_prompts
+# ---------------------------------------------------------------------------
+def _printed(value: ast.expr) -> list[str]:
+    """What the value shows. A call only measures its arguments, or names a type."""
+    if isinstance(value, ast.Call):
+        return []
+    parts = [child for child in ast.iter_child_nodes(value) if isinstance(child, ast.expr)]
+    return [ast.unparse(value), *(text for part in parts for text in _printed(part))]
+
+
+def test_no_log_line_repeats_a_question_or_an_answer() -> None:
+    """``observability.log_prompts`` is off by default and stays off in prod, and twelve
+    lines at INFO and above printed the text all the same. DEBUG may."""
+    texts = {
+        "question=question",
+        "question=query.text",
+        "query=query.text",
+        "query=rewritten",
+        "query=follow_up",
+        "rewritten=rewritten",
+        "follow_up=follow_up",
+        "reasoning=route.reasoning",
+        "entities=check.next_entities",
+        "entities=names",
+        "conflicts=conflicts",
+    }
+    root = Path(__file__).resolve().parents[2] / "ragorc"
+    printed = []
+    for path in sorted(root.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and ast.unparse(node.func.value) == "log"
+                and node.func.attr != "debug"
+            ):
+                continue
+            for keyword in node.keywords:
+                if texts & {f"{keyword.arg}={text}" for text in _printed(keyword.value)}:
+                    printed.append(f"{path.name}:{node.lineno} {keyword.arg}")
+    assert printed == []
+
+
+def test_an_error_does_not_repeat_a_question_or_an_answer() -> None:
+    """Every handler logs the text of the error that it caught."""
+    text = "is Ada ill?"
+    refused = ConstructionError("not permitted", rule="write", question=text)
+    invalid = StructuredOutputError("not valid", raw=text)
+
+    assert str(refused) == "not permitted (rule='write')"
+    assert str(invalid) == "not valid"
+    assert refused.detail["question"] == invalid.detail["raw"] == text
 
 
 # ---------------------------------------------------------------------------

@@ -275,7 +275,7 @@ class MultiStoreRetriever:
                 continue
             seen.add(store)
             if store is DataStore.NONE:
-                log.info("multi_store_route_none", reasoning=route.reasoning if route else None)
+                log.info("multi_store_route_none", method=route.method if route else None)
                 continue
             retriever = self.retrievers.get(store)
             if retriever is None:

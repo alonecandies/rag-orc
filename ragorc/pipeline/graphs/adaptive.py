@@ -111,7 +111,7 @@ def select_stores(state: RAGState) -> list[str]:
 
     if not real:
         if DataStore.NONE in stores:
-            log.info("adaptive_route_none", reasoning=route.reasoning if route else None)
+            log.info("adaptive_route_none", method=route.method if route else None)
             return [_DIRECT]
         log.info("adaptive_route_default", stores=[s.value for s in stores])
         return [STORE_NODES[DataStore.VECTOR]]

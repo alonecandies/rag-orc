@@ -145,7 +145,7 @@ class SelfConsistencyChecker:
                 "low_self_consistency",
                 agreement=round(agreement, 3),
                 threshold=threshold,
-                conflicts=conflicts[:5],
+                conflicts=len(conflicts),
             )
         return ConsistencyResult(
             answer=samples[medoid],

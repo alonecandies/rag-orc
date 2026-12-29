@@ -367,6 +367,9 @@ nature, and a 120-second cap would abort them mid-run.
   it is forced off by `Settings.model_post_init` and cannot be enabled.
 - The audit log records decisions, not content: generated statements, guard
   verdicts, injection signals, PII actions, cost.
+- The application log does not print questions and answers either, at `INFO` and
+  above. Parts of them can still be in a generated statement, and in an error of a
+  store or a model provider that quotes them.
 - With the default engine an answer of `POST /query` has two `answer` lines. The
   pipeline's has the cost, the service's says $0.
 - An answer from the cache gets its `answer` line too, with `cached: true`. What it

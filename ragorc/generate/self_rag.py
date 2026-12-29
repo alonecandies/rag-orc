@@ -311,7 +311,7 @@ class SelfRAG:
             return query, Usage()
 
         rewritten = result.rewritten_query.strip() or query.text
-        log.info("self_rag_rewrite", verdict=verdict, rewritten=rewritten[:80])
+        log.info("self_rag_rewrite", verdict=verdict)
         return (
             Query(
                 text=rewritten,

@@ -282,7 +282,7 @@ class IterativeRetriever:
                     break
                 if self._seen(follow_up, history):
                     stopped = "repeat_query"
-                    log.info("multihop_loop_guard", hop=hop, query=follow_up[:120])
+                    log.info("multihop_loop_guard", hop=hop)
                     break
 
                 if check.next_entities and self.local is not None:
@@ -490,7 +490,7 @@ class BridgeEntityRetriever:
         names = [entity.name for entity, _ in seeds]
         if len(names) < 2:
             # One entity is a local-search question, not a bridge question.
-            log.info("bridge_insufficient_entities", entities=names)
+            log.info("bridge_insufficient_entities", entities=len(names))
             return []
 
         with timed("retrieve.bridge", entities=len(names)):
@@ -505,7 +505,11 @@ class BridgeEntityRetriever:
                 limit=max(1, cfg.multihop_beam_width) * 2,
             )
             if not paths:
-                log.info("bridge_no_path", entities=names, max_hops=cfg.multihop_max_path_length)
+                log.info(
+                    "bridge_no_path",
+                    entities=len(names),
+                    max_hops=cfg.multihop_max_path_length,
+                )
                 return []
 
             ranked = self._score_paths(paths)[: max(1, cfg.multihop_beam_width)]

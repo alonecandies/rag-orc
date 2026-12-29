@@ -122,7 +122,7 @@ class HyDETranslator(BaseTranslator):
             usage = Usage.sum([u for _, u in batch])
 
         if not documents:
-            log.warning("hyde_produced_nothing", question=query.text[:70])
+            log.warning("hyde_produced_nothing")
             return query, usage
 
         out = Query(
