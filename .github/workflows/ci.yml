@@ -28,8 +28,8 @@ jobs:
     name: lint + unit
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
       - run: uv venv --python 3.12
@@ -47,7 +47,7 @@ jobs:
     name: integration (live stores)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: start the stack
         run: docker compose up -d --wait
       - name: integration suite, from inside the network
