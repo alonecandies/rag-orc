@@ -427,6 +427,9 @@ class SecuritySettings(BaseModel):
         default_factory=lambda: ["EMAIL", "PHONE", "CREDIT_CARD", "SSN", "IBAN", "IP"]
     )
     pii_action: Literal["redact", "hash", "flag"] = "redact"
+    pii_hash_secret: SecretStr = SecretStr("")
+    """What ``hash`` needs, at least 32 characters of it. Without a secret, anyone can hash
+    the ten million phone numbers of an area code in seconds and compare."""
 
     @field_validator("pii_entities")
     @classmethod
@@ -439,6 +442,14 @@ class SecuritySettings(BaseModel):
         if unknown:
             raise ValueError(f"unknown pii_entities {unknown}; known are {sorted(_DETECTORS)}")
         return value
+
+    @model_validator(mode="after")
+    def _pii_hash_has_a_secret(self) -> SecuritySettings:
+        if self.enable_pii_redaction and self.pii_action == "hash":
+            from ragorc.security.pii import _hash_key
+
+            _hash_key(self)
+        return self
 
     enable_rate_limit: bool = True
     rate_limit_per_minute: int = 60

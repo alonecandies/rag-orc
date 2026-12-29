@@ -14,7 +14,7 @@ import pytest
 import sqlglot
 from pydantic import ValidationError
 
-from ragorc.core.errors import GuardrailViolation
+from ragorc.core.errors import ConfigError, GuardrailViolation
 from ragorc.core.settings import SecuritySettings, Settings
 from ragorc.security.cypher_guard import CypherGuard
 from ragorc.security.injection import InjectionScanner, wrap_untrusted
@@ -386,12 +386,45 @@ def test_pii_validates_before_redacting() -> None:
     assert result.text.count("CREDIT_CARD_REDACTED") == 1, "the invalid card must not be redacted"
 
 
+def _hashing(secret: str) -> PIIRedactor:
+    return PIIRedactor(
+        SecuritySettings(enable_pii_redaction=True, pii_action="hash", pii_hash_secret=secret)
+    )
+
+
 def test_pii_hash_mode_is_stable() -> None:
-    redactor = PIIRedactor(SecuritySettings(enable_pii_redaction=True, pii_action="hash"))
+    redactor = _hashing("s" * 32)
     first = redactor.redact("contact ada@example.com").text
     second = redactor.redact("email ada@example.com again").text
     token = first.split("[EMAIL:")[1].split("]")[0]
     assert f"[EMAIL:{token}]" in second, "the same value must hash to the same token"
+
+
+def test_a_pii_hash_depends_on_the_whole_secret() -> None:
+    """It used to depend on the value alone, and whoever hashed the ten million phone
+    numbers of an area code knew which one a token stood for."""
+    secrets = ("s" * 32, "s" * 64, "s" * 65)
+    tokens = {_hashing(secret).redact("call 415-555-2671").text for secret in secrets}
+    assert len(tokens) == len(secrets)
+
+
+@pytest.mark.parametrize("secret", ["", "too-short"], ids=["missing", "short"])
+def test_pii_is_not_hashed_without_a_secret(secret: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ConfigError, match="pii_hash_secret") as refused:
+        _hashing(secret)
+    assert "too-short" not in str(refused.value)
+
+    # Asked for in the call, when the settings have long been loaded.
+    redactor = PIIRedactor(SecuritySettings(enable_pii_redaction=True, pii_hash_secret=secret))
+    with pytest.raises(ConfigError, match="pii_hash_secret"):
+        redactor.redact("ada@example.com", action="hash")
+
+    monkeypatch.setenv("RAGORC_SECURITY__PII_ACTION", "hash")
+    monkeypatch.setenv("RAGORC_SECURITY__PII_HASH_SECRET", secret)
+    Settings()  # redaction is off, so nothing gets hashed
+    monkeypatch.setenv("RAGORC_SECURITY__ENABLE_PII_REDACTION", "true")
+    with pytest.raises(ConfigError, match="pii_hash_secret"):
+        Settings()
 
 
 def test_an_unknown_pii_entity_is_refused_when_the_settings_load(

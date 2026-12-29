@@ -118,7 +118,7 @@ continuing past a security guard is how a guard becomes a data leak.
 `security.enable_cypher_guard` · `cypher_forbid_keywords` · `cypher_explain_dryrun` | EXPLAIN catches unbounded expansions without reading data |
 `security.enable_injection_detection` · `injection_action` | `block` \| `sanitize` (default) \| `flag` |
 `security.max_query_length` · `min_query_length` | inbound query bounds |
-`security.enable_pii_redaction` · `pii_entities` · `pii_action` | `redact` \| `hash` \| `flag` |
+`security.enable_pii_redaction` · `pii_entities` · `pii_action` · `pii_hash_secret` | `redact` \| `hash` (refused without the secret) \| `flag` |
 `security.enable_rate_limit` · `rate_limit_per_minute` · `rate_limit_burst` | per-key token bucket |
 `security.enforce_tenant_isolation` | fails closed: a query with no `tenant_id` is rejected rather than searching every tenant |
 `security.audit_log_enabled` · `audit_log_path` · `redact_secrets_in_logs` | |

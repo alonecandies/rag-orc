@@ -30,7 +30,7 @@ detector before handing it to this library.
 
 from __future__ import annotations
 
-import hashlib
+import hmac
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field, fields, is_dataclass, replace
@@ -40,6 +40,7 @@ from typing import Any, TypeVar
 
 import structlog
 
+from ragorc.core.errors import ConfigError
 from ragorc.core.settings import SecuritySettings, get_settings
 
 log = structlog.get_logger(__name__)
@@ -261,6 +262,20 @@ def disjoint(text: str, findings: Iterable[PIIFinding]) -> list[PIIFinding]:
     return kept
 
 
+def _hash_key(settings: SecuritySettings) -> bytes:
+    """``pii_hash_secret``, refused when it is missing or short enough to guess.
+
+    Not with a ``ValueError``: from a validator, pydantic repeats the secret in its message.
+    """
+    secret = settings.pii_hash_secret.get_secret_value()
+    if len(secret) < 32:
+        raise ConfigError(
+            "hashing PII needs a security.pii_hash_secret of at least 32 characters",
+            hint="set RAGORC_SECURITY__PII_HASH_SECRET to the output of `openssl rand -hex 32`",
+        )
+    return secret.encode()
+
+
 @dataclass(slots=True)
 class PIIResult:
     text: str
@@ -314,8 +329,9 @@ class PIIRedactor:
 
     def redact(self, text: str, *, action: str | None = None) -> PIIResult:
         """Rewrite detected PII. ``hash`` keeps values joinable across records
-        (the same email always maps to the same token) without exposing them —
-        useful when the corpus needs entity consistency after redaction."""
+        (the same email always maps to the same token) without exposing them, as long as
+        ``security.pii_hash_secret`` stays one — useful when the corpus needs entity
+        consistency after redaction."""
         if not self.settings.enable_pii_redaction or not text:
             return PIIResult(text=text)
         return self.rewrite(text, self.detect(text), action=action)
@@ -385,13 +401,14 @@ class PIIRedactor:
         mode = action or self.settings.pii_action
         if mode == "flag":
             return PIIResult(text=text, findings=findings, flagged=True)
+        key = _hash_key(self.settings) if mode == "hash" else b""
 
         out: list[str] = []
         cursor = 0
         for f in findings:
             out.append(text[cursor : f.start])
             if mode == "hash":
-                digest = hashlib.blake2b(f.value.encode(), digest_size=6).hexdigest()
+                digest = hmac.digest(key, f.value.encode(), "sha256").hex()[:12]
                 out.append(f"[{f.entity}:{digest}]")
             else:
                 out.append(f"[{f.entity}_REDACTED]")

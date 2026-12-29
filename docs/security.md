@@ -309,6 +309,13 @@ private keys, JWTs. Actions: `redact`, `hash` (stable, so entities stay joinable
 after redaction), `flag`. A name in `security.pii_entities` that has no detector is
 refused when the settings load.
 
+`hash` needs `security.pii_hash_secret`, at least 32 characters such as the output of
+`openssl rand -hex 32`, and is refused without it. A hash without a secret can be guessed:
+the ten million phone numbers of an area code take seconds. That stays true of tokens from
+before the secret was required, in an index, a cache or a log, and they do not match the
+new ones. Another secret means other tokens. Equal values still get equal ones, so whoever
+can have a text redacted can check a value they suspect.
+
 ## 6. Secrets and logs
 
 - All credentials are `SecretStr`; `Settings.summary()` is redaction-safe.

@@ -41,6 +41,7 @@ def _settings(*, pii: bool = True) -> Settings:
         security={
             "enable_pii_redaction": pii,
             "pii_action": "redact",
+            "pii_hash_secret": "s" * 32,  # for the tests that switch to `hash`
             # Not a tenancy test; these queries carry no tenant and the
             # library fails closed by default. Inherited from the developer's
             # .env until conftest stopped reading it.
