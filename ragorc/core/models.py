@@ -504,6 +504,13 @@ class Answer:
     route: RouteDecision | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def document_ids(self) -> list[str]:
+        """The documents it was built from. Not only the cited ones: an uncited
+        passage still reached the generator, so an edit to it can still change the
+        answer."""
+        return sorted({c.chunk.document_id for c in self.chunks if c.chunk.document_id})
+
 
 # ---------------------------------------------------------------------------
 # Graph model (GraphRAG)

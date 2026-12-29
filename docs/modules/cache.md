@@ -21,12 +21,14 @@ TieredCache(tiers: list[Cache])                # get promotes upward, set writes
 NullCache()                                     # for benchmarks that must not be memoized
 build_cache(settings: CacheSettings | None = None) -> Cache
 
-SemanticCache(embedder, client=None, settings=None)
-    async get(question, *, tenant_id=None) -> SemanticHit | None
-    async set(question, answer: dict, *, tenant_id=None) -> None
+SemanticCache(*, kind="", client=None, settings=None)
+    async get(question, *, tenant_id=None, scope=None) -> SemanticHit | None
+    async set(question, answer: dict, *, tenant_id=None, scope=None, document_ids=None) -> None
+    async invalidate(document_ids, *, tenant_id=None) -> int
     async clear() -> None
     def stats() -> dict
-SemanticHit(answer, question, score, stored_at)
+SemanticHit(answer, stored_at)
+scope_key(filters=None, top_k=None, *, pipeline=None) -> str
 ```
 
 `Cache` is bytes-in/bytes-out (`ragorc.core.protocols.Cache`). Callers serialize with
@@ -41,13 +43,16 @@ each one warms its own memory cache and the effective hit rate divides by four.
 `build_cache` adds the Redis tier only when `cache.redis_url` is set, and logs a
 warning naming the extra if the import fails rather than silently running one tier.
 
-**The semantic tier is the largest cost lever and the most dangerous setting.** It
-embeds the question and looks for a *near* neighbour among previously answered ones,
-so a hit skips the entire pipeline — an exact hit saves one call, a semantic hit
-saves twenty. The danger is symmetrical: below about 0.95 similarity you start
-returning confident answers to questions nobody asked, which is worse than any
-miss. Default 0.995, and be conservative moving it. A long question in which one
-word was changed can still clear it; [cost.md](../cost.md) has the numbers.
+**The semantic tier is the largest cost lever.** It holds the answers to whole
+questions, so a hit skips the entire pipeline: a hit in the tiers above saves one
+call, a hit here saves twenty. Only the same question hits, word for word. The tier
+is named after what it did before, which was to serve the nearest neighbour above a
+similarity threshold, and [ADR-0007](../adr/0007-cache-tiers.md) has the
+measurements that ended it. An entry is found by a hash of everything that has to be
+the same, so there is no embedding and no vector in the collection.
+
+`kind` keeps apart what differs in shape. The HTTP service stores its response and
+the library its answer, in one collection, and neither finds the other's.
 
 One behaviour worth knowing: `SemanticCache.set` refuses to store an abstention. An
 abstention is a statement about what the index held at one moment, and replaying it
@@ -66,12 +71,14 @@ backend = build_cache()  # memory (+ redis if configured)
 llm = OpenRouterLLM(cache=LLMCache(backend))
 embeddings = EmbeddingCache(backend)
 
-answers = SemanticCache(dense_embedder)
+answers = SemanticCache(kind="mine")
 hit = await answers.get(question, tenant_id="acme")
 if hit is not None:
-    return hit.answer  # score >= semantic_threshold
-answer = await pipeline.query(question)
-await answers.set(question, {"text": answer.text}, tenant_id="acme")
+    return hit.answer
+answer = await pipeline.query(question, tenant_id="acme")
+await answers.set(
+    question, {"text": answer.text}, tenant_id="acme", document_ids=answer.document_ids
+)
 ```
 
 Note the `tenant_id` on both calls. A semantic cache without tenant scoping is a
@@ -84,8 +91,8 @@ cross-tenant data leak with a latency improvement.
 `cache.enabled` | `False` makes `build_cache` return `NullCache` |
 `cache.memory_max_items` · `memory_ttl_s` | the in-process tier |
 `cache.redis_url` · `redis_ttl_s` · `redis_prefix` | empty URL disables the shared tier |
-`cache.semantic_enabled` · `semantic_threshold` | 0.995; treat downward moves as a correctness change |
-`cache.semantic_collection` · `semantic_ttl_s` | a small Qdrant collection, TTL by payload filter |
+`cache.semantic_enabled` | stored answers for the same question; `False` always runs the pipeline |
+`cache.semantic_collection` · `semantic_ttl_s` | a small Qdrant collection; an older answer is not served, and the next one stored after a TTL deletes it |
 `cache.cache_llm` | completions and structured output |
 `cache.cache_embeddings` | content-hash keyed vectors |
 `cache.cache_rerank` | cross-encoder scores, keyed on (query, document) |
@@ -99,9 +106,10 @@ one level down: filters decide which passages are admissible, `top_k` decides ho
 many are used, and a caller who filters to a subset is often doing so because that
 subset is what they are entitled to see. Two requests with the same text and
 different scopes are not the same request, and `scope_key()` is what keeps them
-apart. It is matched exactly, unlike the question itself — a near-miss on the
-question is the point of a semantic cache; a near-miss on the scope is a wrong
-answer.
+apart.
+
+What is stored is the question as `QueryValidator` cleaned it, so with
+`security.enable_pii_redaction` on, the cache does not keep what redaction removed.
 
 ## Staleness, and why TTL is not the whole answer
 

@@ -494,11 +494,10 @@ class _Cached:
     async def get(self, question: str, **kwargs: Any) -> Any:
         from ragorc.cache.semantic import SemanticHit
 
-        return SemanticHit(self.answer, f"what did {_ADDRESS} order?", 0.99, 0.0)
+        return SemanticHit(self.answer, 0.0)
 
 
 async def test_an_answer_from_the_cache_is_cleaned_too() -> None:
-    """With the question that it was given to, which another caller had asked."""
     quote = f"Refunds are handled by the owner, {_ADDRESS}."
     pipeline = _pipeline(_citing())
     pipeline._semantic_cache = _Cached(
@@ -508,7 +507,7 @@ async def test_an_answer_from_the_cache_is_cleaned_too() -> None:
     answer = await pipeline.query("who handles refunds?")
 
     assert "Refunds are handled by the owner" in answer.citations[0].quote
-    assert answer.metadata["cache"]["cached_question"].startswith("what did ")
+    assert answer.metadata["cache"]
     assert _ADDRESS not in _everything(answer)
 
 
@@ -521,7 +520,6 @@ async def test_the_http_cache_is_cleaned_too() -> None:
     service = RagService(_citing())
     service.semantic = _Cached(
         {
-            "question": f"what did {_ADDRESS} order?",
             "answer": quote,
             "citations": [{"chunk_id": _CHUNK_ID, "quote": quote, "claim": quote}],
             "chunks": [{"id": _CHUNK_ID, "document_id": _DOCUMENT_ID, "content": quote}],

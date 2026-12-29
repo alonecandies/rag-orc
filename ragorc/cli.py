@@ -1114,14 +1114,13 @@ def _print_answer(response: Any, *, elapsed_ms: float, show_trace: bool) -> None
     for warning in response.warnings:
         err.print(f"[yellow]{_plain(warning)}[/yellow]")
 
-    cost = response.metadata.get("cost", {}) if isinstance(response.metadata, dict) else {}
     console.print(
         "[dim]"
         f"{response.pipeline.value} · {len(response.chunks)} chunk(s) · "
         f"grounded {response.groundedness:.2f} · confidence {response.confidence:.2f} · "
         f"${response.usage.cost_usd:.6f} over {response.usage.calls} call(s) · "
         f"{response.usage.total_tokens} tokens · {elapsed_ms:.0f} ms"
-        + (f" · cache hit ({cost.get('cache_hit_rate', 0)})" if response.cached else "")
+        + (" · cache hit" if response.cached else "")
         + "[/dim]"
     )
 
@@ -1674,8 +1673,8 @@ def serve(
 
     Two warnings are worth having before this is exposed: with no ``api_keys`` the
     service is unauthenticated (logged at startup), and with more than one worker
-    and no Redis the semantic cache hit rate divides by the worker count, because
-    each process warms its own memory tier.
+    and no Redis the hit rate of the memory cache divides by the worker count,
+    because each process warms its own.
     """
     settings = _settings(
         RAGORC_SERVER__HOST=host,
@@ -1702,7 +1701,7 @@ def serve(
     if settings.server.workers > 1 and not settings.cache.redis_url:
         err.print(
             "[yellow]multiple workers without cache.redis_url: each process warms its own "
-            "cache, so the effective semantic hit rate divides by the worker count[/yellow]"
+            "cache, so the effective hit rate divides by the worker count[/yellow]"
         )
     if not settings.server.api_keys:
         err.print("[yellow]server.api_keys is empty: every endpoint is unauthenticated[/yellow]")

@@ -1001,17 +1001,16 @@ class RagService:
         """Wire the answer-level cache.
 
         A hit here skips the *entire* pipeline — no retrieval, no reranking, no
-        synthesis — which is why its hit rate matters more than the exact cache's:
-        an exact hit saves one call, a semantic hit saves twenty. It is also the
-        one tier that can be wrong, so the threshold lives in settings with a
-        docstring telling operators to be conservative with it.
+        synthesis — which is why its hit rate matters more than that of the caches
+        below it: a hit there saves one call, a hit here saves twenty.
         """
         cfg = self.settings.cache
         if not (cfg.enabled and cfg.semantic_enabled):
             return
         from ragorc.cache.semantic import SemanticCache
 
-        self.semantic = SemanticCache(self.linear.dense, settings=self.settings)
+        self.semantic = SemanticCache(kind="http", settings=self.settings)
+        self.linear.ingest_pipeline.answer_cache = self.semantic
 
     async def aclose(self) -> None:
         orchestrated_close = _method(self.engine, _CLOSE_METHODS) if self.orchestrated else None
@@ -1038,6 +1037,16 @@ class RagService:
 
             cached = await self._cache_get(query, request_id=request_id, pipeline=request.pipeline)
             if cached is not None:
+                cached.question = request.question
+                cached.metadata["cost"] = ledger.report()
+                self.audit.answered(
+                    tenant_id=query.tenant_id,
+                    cost_usd=0.0,
+                    chunks=0,
+                    grounded=cached.grounded,
+                    cached=True,
+                    answer=cached.answer,
+                )
                 return cached
 
             answer, pipeline, notes = await self._dispatch(request, query)
@@ -1061,6 +1070,7 @@ class RagService:
                 cost_usd=ledger.total.cost_usd,
                 chunks=len(answer.chunks),
                 grounded=answer.grounded,
+                cached=response.cached,
                 answer=answer.text,
             )
             log.info(
@@ -1343,12 +1353,8 @@ class RagService:
             return None
         response.request_id = request_id
         response.cached = True
-        response.metadata["cache"] = {
-            "tier": "semantic",
-            "score": round(hit.score, 4),
-            "cached_question": self.outbound.redactor.redact(hit.question).text[:200],
-        }
-        log.info("query_cache_hit", request_id=request_id, score=round(hit.score, 4))
+        response.metadata["cache"] = {"tier": "semantic"}
+        log.info("query_cache_hit", request_id=request_id)
         return response
 
     async def _cache_set(
@@ -1356,7 +1362,7 @@ class RagService:
         query: Query,
         response: QueryResponse,
         *,
-        answer: Answer | None = None,
+        answer: Answer,
         pipeline: PipelineName | None = None,
     ) -> None:
         """Store an answer, unless something about it makes it unrepeatable.
@@ -1387,15 +1393,16 @@ class RagService:
         """
         if self.semantic is None or response.cached:
             return
-        if answer is not None and answer.metadata.get("errors"):
+        if answer.metadata.get("errors"):
             log.info("semantic_cache_skipped", reason="degraded_answer")
             return
-        payload = response.model_dump(mode="json", exclude={"chunks", "trace"})
+        payload = response.model_dump(mode="json", exclude={"question", "chunks", "trace", "usage"})
         await self.semantic.set(
             query.text,
             payload,
             tenant_id=query.tenant_id,
             scope=scope_key(query.filters, query.top_k, pipeline=pipeline),
+            document_ids=answer.document_ids,
         )
 
     # -- ingest ------------------------------------------------------------

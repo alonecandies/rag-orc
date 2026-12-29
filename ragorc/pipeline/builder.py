@@ -56,10 +56,9 @@ with three feedback loops has no natural upper bound on spend, and this is the b
 The semantic cache sits in front of all of it
 ---------------------------------------------
 A semantic hit skips the entire pipeline — no retrieval, no reranking, no synthesis — so
-it saves twenty calls where an exact cache hit saves one. That makes it the largest
-single cost lever in a production deployment and the one setting to be conservative
-with; the default threshold of 0.995 is strict on purpose, because below ~0.95 you start
-answering questions nobody asked.
+it saves twenty calls where a hit on one cached model call saves one. That makes it the
+largest single cost lever in a production deployment. Only the same question hits it:
+:mod:`ragorc.cache.semantic` says why a similar one does not.
 """
 
 from __future__ import annotations
@@ -115,6 +114,7 @@ from ragorc.security.audit import AuditLog, current_principal
 from ragorc.security.ratelimit import KeyedRateLimiter
 from ragorc.security.tenancy import graph_legs_refused, require_tenant
 from ragorc.translate import build_translators
+from ragorc.validate.input import QueryValidator
 from ragorc.validate.output import AnswerValidator
 
 log = structlog.get_logger(__name__)
@@ -469,6 +469,7 @@ class RAGPipeline:
         self._lazy_legs: dict[str, _LazyRetriever] = {}
         self._ratelimiter = KeyedRateLimiter.from_settings(self.settings.security)
         self._audit = AuditLog(self.settings)
+        self._validator = QueryValidator(self.settings)
         self._outbound = AnswerValidator(self.settings)
         self._closed = False
 
@@ -684,7 +685,7 @@ class RAGPipeline:
         if self._semantic_cache is None and self.settings.cache.semantic_enabled:
             from ragorc.cache.semantic import SemanticCache
 
-            self._semantic_cache = SemanticCache(self.dense_embedder, settings=self.settings)
+            self._semantic_cache = SemanticCache(kind="library", settings=self.settings)
         return self._semantic_cache
 
     @property
@@ -1509,8 +1510,20 @@ class RAGPipeline:
             # part of the cache identity: `auto` and an explicit name can select
             # the same graph, and two different names must not share an entry.
             name = self.select_graph(pipeline)
-            hit = await self._cache_get(question, tenant, top_k, filters, pipeline=name)
+            # Cleaned as the graph's first node will clean it: two spellings of one
+            # question share an entry, and what redaction removes is not stored.
+            asked = self._validator.validate(question).query.text
+            hit = await self._cache_get(asked, tenant, top_k, filters, pipeline=name)
             if hit is not None:
+                hit.metadata["cost"] = ledger.report()
+                self._audit.answered(
+                    tenant_id=tenant,
+                    cost_usd=0.0,
+                    chunks=0,
+                    grounded=hit.grounded,
+                    cached=True,
+                    answer=hit.text,
+                )
                 return hit
 
             spec = GRAPHS[name]
@@ -1531,7 +1544,7 @@ class RAGPipeline:
                 ledger=ledger,
                 started=started,
             )
-            await self._cache_set(question, tenant, answer, final, top_k, filters, pipeline=name)
+            await self._cache_set(asked, tenant, answer, final, top_k, filters, pipeline=name)
             return answer
 
     async def stream(
@@ -1808,10 +1821,10 @@ class RAGPipeline:
         the request with the guard never having run.
 
         The two failures compounded. With no tenant resolvable,
-        :meth:`SemanticCache.get` also drops its tenant predicate — the filter is
-        built under ``if tenant_id:`` — so the lookup matched *any* tenant's entry.
-        A caller passing no tenant under enforced isolation was therefore served
-        another tenant's cached answer verbatim, when it should have been refused.
+        :meth:`SemanticCache.get` also dropped its tenant predicate at the time, so
+        the lookup matched *any* tenant's entry. A caller passing no tenant under
+        enforced isolation was therefore served another tenant's cached answer
+        verbatim, when it should have been refused.
 
         It also makes the audit line honest: it records the tenant a request ran
         under, and writing ``None`` there for a request that should never have run
@@ -1848,15 +1861,8 @@ class RAGPipeline:
         if hit is None:
             return None
         answer = _answer_from_payload(hit.answer)
-        answer.metadata = {
-            **answer.metadata,
-            "cache": {
-                "tier": "semantic",
-                "score": round(hit.score, 4),
-                "cached_question": hit.question,
-            },
-        }
-        log.info("semantic_cache_served", score=round(hit.score, 4))
+        answer.metadata = {**answer.metadata, "cache": {"tier": "semantic"}}
+        log.info("semantic_cache_served")
         # The entry can be older than the setting.
         return self._outbound.redact(answer)
 
@@ -1892,13 +1898,7 @@ class RAGPipeline:
             _answer_to_payload(answer),
             tenant_id=tenant,
             scope=scope_key(filters, top_k, pipeline=pipeline),
-            # The provenance the entry is invalidated by. Taken from the chunks the
-            # answer was actually built from rather than from the citations: an
-            # uncited passage still reached the generator, so an edit to it can
-            # still change the answer.
-            document_ids=sorted(
-                {c.chunk.document_id for c in answer.chunks if c.chunk.document_id}
-            ),
+            document_ids=answer.document_ids,
         )
 
     # ------------------------------------------------------------------

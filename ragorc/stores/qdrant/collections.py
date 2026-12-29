@@ -272,8 +272,10 @@ async def ensure_payload_indexes(
     settings: Settings | None = None,
     *,
     collection: str | None = None,
+    schema: dict[str, Any] | None = None,
 ) -> list[str]:
     """Create the payload indexes that are missing. Returns the fields created.
+    ``schema`` is that of the chunk collection unless given.
 
     Existing indexes are read from ``payload_schema`` and skipped rather than
     re-created: re-creating is a cluster-wide operation, and this function runs
@@ -281,7 +283,8 @@ async def ensure_payload_indexes(
     """
     st = settings or get_settings()
     name = collection or st.qdrant.collection
-    schema = _payload_index_schema(st)
+    if schema is None:
+        schema = _payload_index_schema(st)
 
     info = await client.get_collection(name)
     present = set(info.payload_schema or {})

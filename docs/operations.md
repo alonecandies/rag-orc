@@ -61,8 +61,8 @@ ingest, on a schedule — not per query.
 
 - **Workers**: async, so one worker per 2 cores is usually right. The LLM call
   dominates, so workers are mostly waiting — concurrency, not CPU, is the limit.
-- **Redis is not optional above one worker.** Without it the semantic cache hit
-  rate divides by the worker count.
+- **Redis is not optional above one worker.** Without it each worker warms its own
+  cache, and the hit rate divides by the worker count.
 - **Bake ONNX models into the image.** Downloading on first request adds seconds
   to a cold pod and can fail on a locked-down network.
 - **Ingest is a separate workload.** It is CPU-bound (embedding) where serving is

@@ -565,7 +565,7 @@ async def test_correcting_a_document_drops_the_answers_built_from_it(
             "semantic_collection": f"{settings.qdrant.collection}_semcache",
         },
     )
-    cache = SemanticCache(_StubEmbedder32(), settings=cached)
+    cache = SemanticCache(settings=cached)
     scope = scope_key(None, None)
     question = "what is the refund window?"
 
@@ -594,20 +594,6 @@ async def test_correcting_a_document_drops_the_answers_built_from_it(
         )
     finally:
         await cache.clear()
-
-
-class _StubEmbedder32:
-    """Deterministic 32-d vectors. The semantic cache needs *an* embedder and the
-    identity of the vectors is irrelevant here — what is under test is whether a
-    stored point survives a filtered delete."""
-
-    dimension = 32
-    model_name = "stub"
-
-    async def embed_query(self, text: str) -> np.ndarray:
-        rng = np.random.default_rng(abs(hash(text)) % (2**32))
-        v = rng.normal(size=32).astype(np.float32)
-        return (v / np.linalg.norm(v)).astype(np.float32)
 
 
 @pytest.mark.integration

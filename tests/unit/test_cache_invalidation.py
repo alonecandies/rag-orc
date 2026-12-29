@@ -158,7 +158,7 @@ async def test_an_answer_records_the_documents_it_was_built_from() -> None:
     from ragorc.core.models import Query, RetrievalResult, RetrievalSource
     from ragorc.generate.answer import AnswerGenerator
     from ragorc.pipeline.builder import RAGPipeline
-    from tests.fakes import StubEmbedder, StubLLM
+    from tests.fakes import StubLLM
 
     chunks = [
         ScoredChunk(
@@ -191,7 +191,7 @@ async def test_an_answer_records_the_documents_it_was_built_from() -> None:
     pipeline = RAGPipeline(
         settings=settings, llm=llm, retriever=Corpus(), generator=AnswerGenerator(llm, settings)
     )
-    pipeline._semantic_cache = Collecting(StubEmbedder(dimension=32), settings=settings)
+    pipeline._semantic_cache = Collecting(settings=settings)
 
     await pipeline.query("what is the refund window?")
 
@@ -204,7 +204,6 @@ async def test_the_payload_carries_the_ids_the_filtered_delete_matches_on() -> N
     cache silently stops being invalidatable and nothing else fails.
     """
     from ragorc.cache.semantic import SemanticCache
-    from tests.fakes import StubEmbedder
 
     written: list[Any] = []
 
@@ -212,7 +211,10 @@ async def test_the_payload_carries_the_ids_the_filtered_delete_matches_on() -> N
         async def upsert(self, *, collection_name: str, points: Any, **kw: Any) -> None:
             written.extend(points)
 
-    cache = SemanticCache(StubEmbedder(dimension=32), client=Client(), settings=_settings())
+        async def delete(self, **kw: Any) -> None:
+            pass
+
+    cache = SemanticCache(client=Client(), settings=_settings())
     cache._ready = True
 
     await cache.set("q", {"text": "a"}, tenant_id="acme", document_ids=["b", "a", "b"])
@@ -224,7 +226,6 @@ async def test_the_payload_carries_the_ids_the_filtered_delete_matches_on() -> N
 async def test_an_answer_with_no_sources_stores_no_provenance() -> None:
     """An empty list would match nothing and cost a payload field on every entry."""
     from ragorc.cache.semantic import SemanticCache
-    from tests.fakes import StubEmbedder
 
     written: list[Any] = []
 
@@ -232,7 +233,10 @@ async def test_an_answer_with_no_sources_stores_no_provenance() -> None:
         async def upsert(self, *, collection_name: str, points: Any, **kw: Any) -> None:
             written.extend(points)
 
-    cache = SemanticCache(StubEmbedder(dimension=32), client=Client(), settings=_settings())
+        async def delete(self, **kw: Any) -> None:
+            pass
+
+    cache = SemanticCache(client=Client(), settings=_settings())
     cache._ready = True
 
     await cache.set("q", {"text": "a"}, tenant_id="acme", document_ids=[])
@@ -250,7 +254,6 @@ async def test_invalidating_nothing_makes_no_round_trip() -> None:
     sends an empty id list to the store.
     """
     from ragorc.cache.semantic import SemanticCache
-    from tests.fakes import StubEmbedder
 
     calls: list[Any] = []
 
@@ -258,7 +261,7 @@ async def test_invalidating_nothing_makes_no_round_trip() -> None:
         async def delete(self, **kw: Any) -> None:
             calls.append(kw)
 
-    cache = SemanticCache(StubEmbedder(dimension=32), client=Counting(), settings=_settings())
+    cache = SemanticCache(client=Counting(), settings=_settings())
     cache._ready = True
 
     assert await cache.invalidate([]) == 0

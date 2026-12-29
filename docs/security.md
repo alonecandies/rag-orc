@@ -369,6 +369,9 @@ nature, and a 120-second cap would abort them mid-run.
   verdicts, injection signals, PII actions, cost.
 - With the default engine an answer of `POST /query` has two `answer` lines. The
   pipeline's has the cost, the service's says $0.
+- An answer from the cache gets its `answer` line too, with `cached: true`. What it
+  cost and how many passages it had is on the line of the question that it was
+  computed for.
 
 ## Hardening checklist for production
 

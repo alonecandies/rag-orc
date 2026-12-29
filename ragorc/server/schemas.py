@@ -357,7 +357,7 @@ class QueryResponse(_Body):
     cached: bool = False
     """True when the semantic cache served this without running the pipeline.
     Surfaced rather than hidden: a client comparing latencies deserves to know
-    which numbers came from a 2 ms nearest-neighbour lookup."""
+    which numbers came from a 2 ms lookup."""
     warnings: list[str] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
@@ -395,6 +395,7 @@ class QueryResponse(_Body):
             if route is not None
             else None,
             pipeline=pipeline,
+            cached="cache" in answer.metadata,
             warnings=list(warnings or ()),
             metadata=_json_safe(answer.metadata),
         )

@@ -281,10 +281,10 @@ isolated in delimiters their own content cannot break out of.
 ### Caching ([ADR-0007](adr/0007-cache-tiers.md))
 
 `memory (200ns) → redis (200µs) → semantic (2ms)`, read-through with promotion.
-The semantic tier — nearest-neighbour lookup over question embeddings — is the
-largest single cost lever in a production deployment, and the one setting to be
-conservative with: below ~0.95 similarity you start answering questions nobody
-asked.
+The semantic tier holds the answers to whole questions and is the largest single
+cost lever in a production deployment. Only the same question gets a stored
+answer: a similar one can have the opposite answer, and no similarity threshold
+tells the two apart.
 
 ### Concurrency
 

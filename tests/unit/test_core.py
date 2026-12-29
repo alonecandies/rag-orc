@@ -483,24 +483,20 @@ def test_uvloop_claim_names_the_two_recipes_that_work() -> None:
     assert "install_uvloop()" in performance and "asyncio.run(main())" in performance
 
 
-def test_semantic_cache_settings_document_what_the_model_can_do() -> None:
-    """The docstring offered "what is X" / "explain X" as a hit at 0.97. Measured
-    with the shipped ``BAAI/bge-small-en-v1.5``, that pair is 0.9596 — a miss —
-    while "over $500?" vs "under $500?" is 0.9924, a hit with the opposite
-    meaning. Both numbers belong in the docstring, because the threshold is a
-    property of the model and not of the word "similar"."""
-    import inspect
-
+def test_no_text_offers_a_stored_answer_for_a_similar_question() -> None:
+    """The settings, the ADR and the cost guide offered "what is X" / "explain X" as a
+    hit. Measured with the shipped ``BAAI/bge-small-en-v1.5``, that pair is 0.9596 while
+    "over $500?" vs "under $500?" is 0.9924, so the threshold that let the first in let
+    the second in as well. It is gone, and a text that still tells somebody to tune it
+    is wrong."""
     from ragorc.core.settings import CacheSettings
 
-    source = inspect.getsource(CacheSettings)
-
-    assert "hit rates are 20-40% on real traffic" not in source.lower()
-    assert "single largest cost lever in a production" not in source.lower()
-    assert "0.9596" in source, "the docstring must state the measured paraphrase score"
-    assert "0.9924" in source, "and the wrong-answer pair the threshold has to keep out"
-    # Other files quote the number; change them together.
-    assert CacheSettings().semantic_threshold == 0.995
+    assert "semantic_threshold" not in CacheSettings.model_fields
+    for page in ("adr/0007-cache-tiers.md", "architecture.md", "cost.md", "modules/cache.md"):
+        text = (DOCS / page).read_text().lower()
+        assert "cache.semantic_threshold" not in text, page
+        assert "cache__semantic_threshold" not in text, page
+        assert "be conservative" not in text, page
 
     # ADR-0007 is where the figure came from, and a retraction that leaves the
     # source standing is not a retraction — the number gets copied back out of it.

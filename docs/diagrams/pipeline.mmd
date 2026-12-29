@@ -9,7 +9,7 @@ flowchart TB
     end
 
     VAL --> CACHE{"Semantic<br/>cache hit?"}
-    CACHE -->|"cos ≥ 0.995"| ANS(["Answer"])
+    CACHE -->|"same question"| ANS(["Answer"])
     CACHE -->|miss| TRANS
 
     subgraph T["Query Translation"]

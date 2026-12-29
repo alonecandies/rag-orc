@@ -1,16 +1,10 @@
 """LLM response cache.
 
-Two layers with different hit characteristics:
-
-* **Exact** — hash of (model, system, prompt, temperature, schema). Cheap and
-  safe. Hits whenever the same prompt recurs, which in RAG is constantly: the
-  same document gets graded for the same query, the same schema summary gets
-  embedded in every Text-to-SQL prompt, the same chunk gets summarized on every
-  re-ingest.
-* **Semantic** — nearest-neighbour lookup over question embeddings, so "what is
-  X" can serve the cached answer for "explain X". This is the largest single
-  cost lever in a production RAG service, and also the most dangerous: too low
-  a threshold and you answer a question nobody asked. Default 0.995.
+Keyed by a hash of (model, system, prompt, temperature, schema). Hits whenever the
+same prompt recurs, which in RAG is constantly: the same document gets graded for the
+same query, the same schema summary gets embedded in every Text-to-SQL prompt, the
+same chunk gets summarized on every re-ingest. The answers to whole questions are in
+:mod:`ragorc.cache.semantic`.
 
 Only deterministic calls are cached. ``temperature > 0`` bypasses the cache,
 because caching a sample defeats the purpose of sampling.

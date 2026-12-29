@@ -197,6 +197,7 @@ class AuditLog:
         chunks: int,
         grounded: bool,
         streamed: bool = False,
+        cached: bool = False,
         answer: str = "",
         principal: str | None = None,
     ) -> None:
@@ -205,7 +206,8 @@ class AuditLog:
         ``streamed`` marks the answers that carry no groundedness verdict because
         the path they took cannot produce one, so a reader of the log can tell
         "not grounded" from "never checked" — two very different facts that a bare
-        ``grounded=False`` conflates.
+        ``grounded=False`` conflates. ``cached`` marks the ones that were computed for an
+        earlier question, whose line has the chunks and the cost.
         """
         self.record(
             AuditEvent(
@@ -217,6 +219,7 @@ class AuditLog:
                     "chunks": chunks,
                     "grounded": grounded,
                     "streamed": streamed,
+                    "cached": cached,
                     **(
                         {"answer": answer[:MAX_LOGGED_CHARS]} if self.log_prompts and answer else {}
                     ),

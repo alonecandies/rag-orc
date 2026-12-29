@@ -1,23 +1,25 @@
 """Semantic answer cache.
 
-The largest single cost lever in a production RAG service, and the most dangerous
-one. Instead of hashing the question, it embeds it and looks for a *near*
-neighbour among previously answered questions — so "what is our refund window"
-can serve the answer computed for "how long do refunds take".
+The largest single cost lever in a production RAG service: a hit skips the **entire
+pipeline** — no retrieval, no reranking, no synthesis — while a hit on one cached
+model call saves that one call.
 
-A hit skips the **entire pipeline**: no retrieval, no reranking, no synthesis.
-That is why its hit rate matters more than the exact-cache's: an exact hit saves
-one call, a semantic hit saves twenty.
-
-The danger is symmetrical. Set the threshold too low and you confidently answer a
-question nobody asked, which is worse than any cache miss. Default 0.995, and the
-docstring on the setting says to be conservative for exactly this reason.
+It is also the one tier that could answer a question nobody asked, so it serves an
+answer only to the same question: the same text, once
+:class:`~ragorc.validate.input.QueryValidator` has cleaned it, from the same tenant
+and in the same scope. It used to serve the nearest neighbour above a similarity
+threshold, and no threshold can tell the right neighbour from the wrong one: "over
+$500?" against "under $500?" scores 0.9924 with the shipped embedder, above most
+rephrasings of one question, and in a language the embedder does not know, different
+questions can get the very same vector. The settings and the collection keep the
+name they were given then.
 
 Storage is a small Qdrant collection rather than a bespoke index: it is already a
-dependency, already does approximate nearest neighbour well, and gives TTL
-expiry through payload filtering.
+dependency, every worker shares it, and it deletes by filter, which is what expiry
+and :meth:`SemanticCache.invalidate` need. An entry is found by its id, so the
+points carry no vector.
 
-Staleness is the third danger, and TTL alone does not cover it
+Staleness is the other danger, and TTL alone does not cover it
 --------------------------------------------------------------
 An answer is a statement about the index *at the moment it was computed*. This
 module already refused to cache an abstention for that reason — "serving one
@@ -42,12 +44,11 @@ import time
 from collections.abc import Sequence
 from typing import Any
 
-import numpy as np
 import orjson
 import structlog
 
 from ragorc.core.errors import StoreUnavailable
-from ragorc.core.ids import content_hash
+from ragorc.core.ids import content_hash, stable_uuid
 from ragorc.core.settings import Settings, get_settings
 
 log = structlog.get_logger(__name__)
@@ -78,30 +79,34 @@ def scope_key(filters: Any | None = None, top_k: int | None = None, *, pipeline:
 
 
 class SemanticHit:
-    __slots__ = ("answer", "question", "score", "stored_at")
+    __slots__ = ("answer", "stored_at")
 
-    def __init__(self, answer: dict[str, Any], question: str, score: float, stored_at: float):
+    def __init__(self, answer: dict[str, Any], stored_at: float):
         self.answer = answer
-        self.question = question
-        self.score = score
         self.stored_at = stored_at
 
 
 class SemanticCache:
-    """Embedding-proximity cache over answered questions."""
+    """Answered questions, looked up by their exact text.
+
+    ``kind`` names the shape of the answers. The HTTP service and the library keep
+    theirs in one collection and cannot read each other's.
+    """
 
     def __init__(
         self,
-        embedder: Any,
+        *,
+        kind: str = "",
         client: Any = None,
         settings: Settings | None = None,
     ) -> None:
         self.settings = settings or get_settings()
-        self.embedder = embedder
+        self.kind = kind
         self._client = client
         self.collection = self.settings.cache.semantic_collection
         self._ready = False
         self._init_lock = asyncio.Lock()
+        self._expired_deleted_at = 0.0
         self.hits = 0
         self.misses = 0
 
@@ -126,21 +131,41 @@ class SemanticCache:
 
             self._client = build_client(self.settings.qdrant)
         if not self._ready:
-            from qdrant_client import models
+            from qdrant_client.models import PayloadSchemaType
 
-            dim = (
-                getattr(self.embedder, "dimension", None) or self.settings.postgres.vector_dimension
-            )
+            from ragorc.stores.qdrant.collections import ensure_payload_indexes
+
             existing = await self._client.collection_exists(self.collection)
             if not existing:
                 await self._client.create_collection(
-                    collection_name=self.collection,
-                    vectors_config=models.VectorParams(
-                        size=int(dim), distance=models.Distance.COSINE
-                    ),
+                    collection_name=self.collection, vectors_config={}
                 )
+            # What the deletions filter by. A server in strict mode refuses that
+            # without an index.
+            await ensure_payload_indexes(
+                self._client,
+                self.settings,
+                collection=self.collection,
+                schema={
+                    "document_ids": PayloadSchemaType.KEYWORD,
+                    "tenant_id": PayloadSchemaType.KEYWORD,
+                    "ts": PayloadSchemaType.FLOAT,
+                },
+            )
             self._ready = True
         return self._client
+
+    def _identity(self, question: str, tenant_id: str | None, scope: str | None) -> dict[str, str]:
+        """Everything that has to be the same. Hashed into the id of an entry, and
+        stored in it to be compared once more."""
+        return {
+            "kind": self.kind,
+            # Tenant scoping is not optional here: a cache keyed only by question
+            # text would leak one tenant's answer to another.
+            "tenant_id": tenant_id or "",
+            "scope": scope or "",
+            "question": question,
+        }
 
     async def get(
         self, question: str, *, tenant_id: str | None = None, scope: str | None = None
@@ -148,63 +173,31 @@ class SemanticCache:
         cfg = self.settings.cache
         if not (cfg.enabled and cfg.semantic_enabled):
             return None
+        identity = self._identity(question, tenant_id, scope)
         try:
             client = await self._ensure()
-            vector = await self.embedder.embed_query(question)
-            from qdrant_client import models
-
-            conditions: list[Any] = []
-            if tenant_id:
-                # Tenant scoping is not optional here: a cache keyed only by
-                # question text would leak one tenant's answer to another.
-                conditions.append(
-                    models.FieldCondition(key="tenant_id", match=models.MatchValue(value=tenant_id))
-                )
-            if scope:
-                # Matched exactly, like tenant_id: a near-miss on the question is
-                # the point of a semantic cache, a near-miss on the scope is a
-                # wrong answer.
-                conditions.append(
-                    models.FieldCondition(key="scope", match=models.MatchValue(value=scope))
-                )
-            cutoff = time.time() - cfg.semantic_ttl_s
-            conditions.append(models.FieldCondition(key="ts", range=models.Range(gte=cutoff)))
-
-            result = await client.query_points(
+            points = await client.retrieve(
                 collection_name=self.collection,
-                query=np.asarray(vector, dtype=np.float32).tolist(),
-                limit=1,
-                score_threshold=cfg.semantic_threshold,
-                query_filter=models.Filter(must=conditions),
+                ids=[stable_uuid(*identity.values())],
                 with_payload=True,
             )
-            points = getattr(result, "points", result) or []
         except Exception as exc:  # noqa: BLE001 - a cache miss, never an outage
             log.warning("semantic_cache_get_failed", error=str(exc)[:200])
             return None
 
-        if not points:
+        payload = (points[0].payload if points else None) or {}
+        stored_at = float(payload.get("ts", 0.0))
+        expired = stored_at < time.time() - cfg.semantic_ttl_s
+        if expired or not identity.items() <= payload.items():
             self.misses += 1
             return None
-        point = points[0]
-        payload = point.payload or {}
         self.hits += 1
-        log.info(
-            "semantic_cache_hit",
-            score=round(float(point.score), 4),
-            threshold=cfg.semantic_threshold,
-            cached_question=str(payload.get("question", ""))[:80],
-        )
+        log.info("semantic_cache_hit")
         try:
             answer = orjson.loads(payload.get("answer") or b"{}")
         except orjson.JSONDecodeError:
             return None
-        return SemanticHit(
-            answer=answer,
-            question=str(payload.get("question", "")),
-            score=float(point.score),
-            stored_at=float(payload.get("ts", 0.0)),
-        )
+        return SemanticHit(answer=answer, stored_at=stored_at)
 
     async def set(
         self,
@@ -229,24 +222,22 @@ class SemanticCache:
         # moment, and serving it later hides content that has since been added.
         if answer.get("abstained"):
             return
+        identity = self._identity(question, tenant_id, scope)
+        now = time.time()
         try:
             client = await self._ensure()
-            vector = await self.embedder.embed_query(question)
             from qdrant_client import models
 
-            point_id = content_hash("semcache", tenant_id or "", scope or "", question, size=16)
             await client.upsert(
                 collection_name=self.collection,
                 points=[
                     models.PointStruct(
-                        id=int(point_id[:16], 16) % (2**63),
-                        vector=np.asarray(vector, dtype=np.float32).tolist(),
+                        id=stable_uuid(*identity.values()),
+                        vector={},
                         payload={
-                            "question": question,
+                            **identity,
                             "answer": orjson.dumps(answer).decode(),
-                            "ts": time.time(),
-                            **({"tenant_id": tenant_id} if tenant_id else {}),
-                            **({"scope": scope} if scope else {}),
+                            "ts": now,
                             # A list, matched with MatchAny on the way out. Stored
                             # even when empty is pointless, so it is omitted — an
                             # answer with no sources cites nothing to invalidate.
@@ -256,6 +247,16 @@ class SemanticCache:
                 ],
                 wait=False,
             )
+            if now - self._expired_deleted_at > cfg.semantic_ttl_s:
+                self._expired_deleted_at = now
+                expired = models.FieldCondition(
+                    key="ts", range=models.Range(lt=now - cfg.semantic_ttl_s)
+                )
+                await client.delete(
+                    collection_name=self.collection,
+                    points_selector=models.FilterSelector(filter=models.Filter(must=[expired])),
+                    wait=False,
+                )
         except StoreUnavailable:
             return
         except Exception as exc:  # noqa: BLE001
@@ -328,5 +329,4 @@ class SemanticCache:
             "hits": self.hits,
             "misses": self.misses,
             "hit_rate": round(self.hits / total, 3) if total else 0.0,
-            "threshold": self.settings.cache.semantic_threshold,
         }

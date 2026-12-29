@@ -17,6 +17,7 @@ failed with `409 Collection already exists` — silently, since `set` degrades:
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -55,12 +56,14 @@ class _RacyClient:
             raise RuntimeError(f"Collection `{collection_name}` already exists!")
         self.collections.add(collection_name)
 
+    async def get_collection(self, name: str) -> Any:
+        return SimpleNamespace(payload_schema={"document_ids": 1, "tenant_id": 1, "ts": 1})
+
 
 async def test_two_cold_requests_create_the_collection_once() -> None:
     from ragorc.cache.semantic import SemanticCache
 
     cache = SemanticCache(
-        embedder=type("E", (), {"dimension": 32})(),
         settings=_settings(cache={"enabled": True, "semantic_enabled": True}),
     )
     cache._client = _RacyClient()
@@ -75,7 +78,6 @@ async def test_the_init_is_still_lazy() -> None:
     from ragorc.cache.semantic import SemanticCache
 
     cache = SemanticCache(
-        embedder=type("E", (), {"dimension": 32})(),
         settings=_settings(cache={"enabled": True, "semantic_enabled": True}),
     )
     assert cache._client is None

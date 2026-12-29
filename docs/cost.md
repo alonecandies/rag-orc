@@ -62,37 +62,19 @@ router = ModelRouter(overrides={Task.GRADE_RELEVANCE: "meta-llama/llama-3.3-70b-
 | Tier | Hits when | Typical rate |
 |---|---|---|
 memory / redis (exact) | the identical prompt recurs — constantly in RAG | 15-30% |
-**semantic** | a question already answered comes back | measure it — see below |
+**semantic** | the same question comes back | measure it — see below |
 embedding cache | re-ingesting unchanged content | ~100% on re-ingest |
 
 One semantic hit is the largest single saving available, because it skips the
-*entire* pipeline rather than one call. How often it hits is a different question,
-and it depends on the embedding model at least as much as on the threshold.
-Measured on this repo's corpus questions with the shipped default embedder
-(`BAAI/bge-small-en-v1.5`, cosine), which is what decides the numbers:
-
-```
-same question, different case / whitespace       1.000         hits
-same question without its question mark          0.979-0.998   hits one time in three
-paraphrase ("what is X" / "explain X")           0.93-0.97     does not hit
-different question, same topic                   0.57-0.94     must not hit
-"...over $500?" vs "...under $500?"              0.9924        does not hit
-the same inversion in a question of 30 words     0.998         hits, and is wrong
-```
-
-The first two rows and the last one come from made-up questions: 35 short ones, and
-12 pairs of 21 to 30 words that differ in one word. Of those pairs, 2 hit at the
-default of 0.995 and 7 at 0.97.
-
-So with the shipped model this tier is a case- and whitespace-insensitive cache
-over repeated questions rather than the paraphrase cache it was once documented
-as, and it can still hit on a one-word inversion. Where that is unacceptable, switch
-it off; the exact tiers stay on. Budget it from your own traffic, and read the
-docstring on `cache.semantic_threshold` before moving the number.
+*entire* pipeline rather than one call. Only the same question hits, word for word:
+a similar one can have the opposite answer, and no similarity threshold tells the
+two apart ([ADR-0007](adr/0007-cache-tiers.md) has the numbers). It also has to come
+from the same tenant, with the same filters, `top_k` and pipeline, within
+`cache.semantic_ttl_s`. How often that happens depends on your traffic alone, so
+budget it from there.
 
 ```bash
 RAGORC_CACHE__SEMANTIC_ENABLED=true
-RAGORC_CACHE__SEMANTIC_THRESHOLD=0.995
 RAGORC_CACHE__REDIS_URL=redis://localhost:6379/0   # required with >1 worker
 ```
 
