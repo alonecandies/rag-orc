@@ -319,6 +319,8 @@ can have a text redacted can check a value they suspect.
 ## 6. Secrets and logs
 
 - All credentials are `SecretStr`; `Settings.summary()` is redaction-safe.
+- When `Settings()` fails, its message names the setting and the reason, and never
+  quotes a credential.
 - The log processor redacts any key containing `api_key`, `password`, `token`,
   `secret`, `authorization`, `dsn`.
 ### Retrieved text is fenced in every prompt, not just the answer's

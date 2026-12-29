@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import pathlib
+import traceback
+from typing import Any
 
 import numpy as np
 import pytest
+from pydantic import ValidationError
 
 from ragorc.core.concurrency import (
     CircuitBreaker,
@@ -541,6 +545,38 @@ def test_late_chunking_docs_do_not_call_it_the_default() -> None:
 # ---------------------------------------------------------------------------
 # Redaction: the credential quoted inside somebody else's prose
 # ---------------------------------------------------------------------------
+KEY = "made-up-key-0123456789"
+
+
+@pytest.mark.parametrize(
+    ("section", "value", "named"),
+    [
+        pytest.param("llm", [KEY], "llm", id="section-is-a-list"),
+        pytest.param("llm", {"api_key": [KEY]}, "llm.api_key", id="secret-is-a-list"),
+        pytest.param("server", {"api_keys": KEY}, "server.api_keys", id="keys-are-one-text"),
+        pytest.param("server", {"api_key_tenants": {KEY: "acme"}}, "server", id="unknown-key"),
+        pytest.param(
+            "server",
+            {"api_keys": [KEY], "api_key_tenants": {KEY: 42}},
+            "server.api_key_tenants",
+            id="tenant-is-a-number",
+        ),
+    ],
+)
+def test_a_settings_error_names_the_setting_and_not_its_value(
+    section: str, value: Any, named: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever starts the service with a mistake in the environment gets the whole
+    traceback, on the screen or in the log of a container."""
+    monkeypatch.setenv(f"RAGORC_{section.upper()}", json.dumps(value))
+    with pytest.raises(ValidationError) as refused:
+        Settings()
+    shown = "".join(traceback.format_exception(refused.value))
+    assert KEY[:8] not in shown, shown
+    assert KEY[-8:] not in shown, shown
+    assert f"\n{named}\n" in shown, shown
+
+
 def test_redact_identifiers_strips_operator_identity_from_free_text() -> None:
     """Key-name filtering cannot see a secret that arrives inside a value.
 

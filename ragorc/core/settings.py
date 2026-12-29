@@ -18,7 +18,15 @@ from __future__ import annotations
 import functools
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    SecretStr,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from ragorc.core.models import ChunkingStrategy, FusionMethod
@@ -896,6 +904,15 @@ class ServerSettings(BaseModel):
     request_timeout_s: float = 120.0
     max_body_bytes: int = 10_000_000
 
+    @field_validator("api_key_tenants", mode="wrap")
+    @classmethod
+    def _errors_do_not_name_a_key(cls, value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        """pydantic locates a wrong tenant by its key, and prints the location."""
+        try:
+            return handler(value)
+        except ValidationError as exc:
+            raise ValueError(exc.errors()[0]["msg"]) from None
+
     @model_validator(mode="after")
     def _bindings_reference_known_keys(self) -> ServerSettings:
         """A binding for a key that cannot authenticate is a typo, not a policy.
@@ -928,6 +945,8 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
+        # The value that an error would quote can be a key or a password.
+        hide_input_in_errors=True,
     )
 
     app_name: str = "ragorc"
