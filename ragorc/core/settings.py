@@ -890,6 +890,13 @@ class ServerSettings(BaseModel):
         except ValidationError as exc:
             raise ValueError(exc.errors()[0]["msg"]) from None
 
+    @field_validator("api_key_tenants")
+    @classmethod
+    def _no_key_has_an_empty_tenant(cls, value: dict[str, str]) -> dict[str, str]:
+        if not all(tenant.strip() for tenant in value.values()):
+            raise ValueError("an empty tenant is no filter, so its key could read every tenant")
+        return value
+
     @model_validator(mode="after")
     def _bindings_reference_known_keys(self) -> ServerSettings:
         """A binding for a key that cannot authenticate is a typo, not a policy.

@@ -231,6 +231,17 @@ def test_a_binding_for_an_unusable_key_is_rejected_at_load() -> None:
         )
 
 
+@pytest.mark.parametrize("tenant", ["", "  "])
+def test_a_key_is_not_bound_to_no_tenant(tenant: str) -> None:
+    """An empty tenant is no filter: with isolation off, the key that was meant to see
+    one tenant read all of them."""
+    with pytest.raises(ValueError, match="empty tenant"):
+        Settings(
+            llm={"api_key": "k"},
+            server={"api_keys": ["real"], "api_key_tenants": {"real": tenant}},
+        )
+
+
 def test_anonymous_is_never_bindable() -> None:
     """With no credential there is no identity, and the absence of a key must
     not be able to select a tenant."""
