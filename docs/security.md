@@ -365,8 +365,10 @@ nature, and a 120-second cap would abort them mid-run.
   to protect against. Turning it on records the question on the `query` line and
   the answer on the `answer` line, capped at `audit.MAX_LOGGED_CHARS`. In `prod`
   it is forced off by `Settings.model_post_init` and cannot be enabled.
-- The audit log records decisions, not content: generated statements, guard
-  verdicts, injection signals, PII actions, cost.
+- The audit log records decisions, not content: that a question was asked, generated
+  statements and the guard's verdict on them, deletions, cost. What the injection
+  scanner and the redaction found is in the application log, as `injection_signals`
+  and `pii_redacted`.
 - The application log does not print questions and answers either, at `INFO` and
   above. Parts of them can still be in a generated statement, and in an error of a
   store or a model provider that quotes them.

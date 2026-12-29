@@ -132,7 +132,7 @@ from ragorc.core.telemetry import (
     timed,
     trace_step,
 )
-from ragorc.security.audit import AuditLog, acting_as, each_acting_as
+from ragorc.security.audit import AuditLog, acting_as, current_principal, each_acting_as
 from ragorc.security.ratelimit import KeyedRateLimiter
 from ragorc.security.tenancy import (
     ANONYMOUS,
@@ -353,6 +353,7 @@ class _LinearEngine:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.audit = AuditLog(settings)
         self.llm: Any = None
         self.dense: Any = None
         self.sparse: Any = None
@@ -748,18 +749,38 @@ class _LinearEngine:
         extra steps, it is a slower non-streaming request. The pre-generation
         abstention gate still applies inside the generator, so a stream is never
         started with no evidence at all.
+
+        Audited here, as in :meth:`RAGPipeline.stream`, and for the same reasons.
         """
         resolved, _warnings = self._resolve(pipeline)
         retriever = self._retriever_for(resolved)
-        route: RouteDecision | None = None
-        if resolved is PipelineName.ADAPTIVE:
-            route, _usage = await self._route(query)
-            query = await self._expand(query)
-        retrieval = await self._retrieve_and_rerank(retriever, query, route=route)
-        async for delta in self.generator.stream(
-            query, retrieval, route=route, prompt_name=prompt_name
-        ):
-            yield delta
+        ledger = current_ledger()
+        principal = current_principal()
+        chunks = 0
+        emitted: list[str] = []
+        try:
+            route: RouteDecision | None = None
+            if resolved is PipelineName.ADAPTIVE:
+                route, _usage = await self._route(query)
+                query = await self._expand(query)
+            retrieval = await self._retrieve_and_rerank(retriever, query, route=route)
+            chunks = len(retrieval.chunks)
+            async for delta in self.generator.stream(
+                query, retrieval, route=route, prompt_name=prompt_name
+            ):
+                if self.audit.log_prompts:
+                    emitted.append(delta)
+                yield delta
+        finally:
+            self.audit.answered(
+                tenant_id=query.tenant_id,
+                cost_usd=ledger.total.cost_usd if ledger else 0.0,
+                chunks=chunks,
+                grounded=False,
+                streamed=True,
+                answer="".join(emitted),
+                principal=principal,
+            )
 
     async def ingest(
         self,

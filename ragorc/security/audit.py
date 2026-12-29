@@ -1,9 +1,10 @@
 """Audit trail.
 
-Records the decisions that a security review will ask about: what was asked,
-what SQL/Cypher was generated and whether it was blocked, what injection signals
-fired, whether PII was redacted, and what the answer cost. Written as one JSON
-object per line so it can be shipped to any log pipeline without a parser.
+Records the decisions that a security review will ask about: that something was
+asked, what SQL/Cypher was generated and whether it was blocked, what was deleted,
+and what the answer cost. What injection signals fired and whether PII was redacted
+is in the application log. Written as one JSON object per line so it can be shipped
+to any log pipeline without a parser.
 
 Prompts and answers are *not* recorded by default — an audit log that copies
 customer data becomes the thing it was meant to protect against. Set

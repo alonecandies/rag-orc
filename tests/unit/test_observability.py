@@ -260,6 +260,7 @@ def service(tmp_path: Path) -> RagService:
     settings = Settings(
         llm={"api_key": "k"},
         cache={"enabled": False},
+        retrieval={"rerank_enabled": False},
         security={
             "enforce_tenant_isolation": False,
             "audit_log_path": str(tmp_path / "audit.jsonl"),
@@ -281,11 +282,23 @@ def service(tmp_path: Path) -> RagService:
 REQUEST = QueryRequest(question="how long do refunds take?", pipeline=PipelineName.NAIVE)
 
 
-def _audited_costs(service: RagService) -> list[float]:
+def _without_orchestration(service: RagService) -> None:
+    """As after a start on which the orchestration layer did not build."""
+    linear = service.linear
+    linear.generator = service.engine.generator
+    linear._retrievers[PipelineName.NAIVE] = _Corpus()
+    service.engine, service.orchestrated = linear, False
+
+
+def _audited_answers(service: RagService) -> list[dict[str, Any]]:
     path = service.settings.security.audit_log_path
     assert path is not None
     lines = map(orjson.loads, Path(path).read_text().splitlines())
-    return [line["cost_usd"] for line in lines if line["action"] == "answer"]
+    return [line for line in lines if line["action"] == "answer"]
+
+
+def _audited_costs(service: RagService) -> list[float]:
+    return [line["cost_usd"] for line in _audited_answers(service)]
 
 
 async def test_the_service_reports_what_the_pipeline_spent(service: RagService) -> None:
@@ -301,7 +314,12 @@ async def test_the_service_reports_what_the_pipeline_spent(service: RagService) 
     assert sum(_audited_costs(service)) == spent
 
 
-async def test_a_stream_ends_with_what_it_cost(service: RagService) -> None:
+@pytest.mark.parametrize("orchestrated", [True, False])
+async def test_a_stream_ends_with_what_it_cost(service: RagService, orchestrated: bool) -> None:
+    """The linear engine, which answers when the orchestration layer did not start, left
+    a streamed question in the audit log without an answer and without its cost."""
+    if not orchestrated:
+        _without_orchestration(service)
     events = [event async for event in service.stream(REQUEST)]
 
     done = orjson.loads(dict(events)["done"])
@@ -309,13 +327,18 @@ async def test_a_stream_ends_with_what_it_cost(service: RagService) -> None:
     assert _audited_costs(service) == [done["cost"]["total_cost_usd"]]
 
 
-async def test_a_stream_that_was_hung_up_on_ends_quietly(service: RagService) -> None:
+@pytest.mark.parametrize("orchestrated", [True, False])
+async def test_a_stream_that_was_hung_up_on_ends_quietly(
+    service: RagService, orchestrated: bool
+) -> None:
     """Nobody reads it any more, so the event loop closes the generators, in a context
     that has never seen the request. Every one of them logged a traceback."""
+    if not orchestrated:
+        _without_orchestration(service)
     reported: list[dict[str, Any]] = []
     loop = asyncio.get_running_loop()
     loop.set_exception_handler(lambda _loop, context: reported.append(context))
-    streams = [service.stream(REQUEST)]
+    streams = [service.stream(REQUEST, principal="someone")]
 
     async def read_one_token() -> None:
         async for event, _data in streams[0]:
@@ -327,6 +350,8 @@ async def test_a_stream_that_was_hung_up_on_ends_quietly(service: RagService) ->
     await asyncio.sleep(0.01)
 
     assert reported == []
+    (line,) = _audited_answers(service)
+    assert (line["principal"], line["chunks"], line["streamed"]) == ("someone", 1, True)
 
 
 async def test_a_graph_without_a_ledger_of_its_own_is_billed_too(service: RagService) -> None:
